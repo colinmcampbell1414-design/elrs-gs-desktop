@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ELRS-GS</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="bar">
+  <span id="conn-dot" class="dot bad"></span>
+  <span id="conn-text" class="conn-text">Starting…</span>
+  <input id="target" list="targets" spellcheck="false" placeholder="auto"
+         title="auto, a Bluetooth address, COMn or tcp://host:port">
+  <datalist id="targets"></datalist>
+  <button id="btn-connect">Connect</button>
+  <span id="age" class="muted"></span>
+  <span id="ver" class="muted"></span>
+  <span class="spacer"></span>
+  <label class="rec" title="Record every message from the Pi"><input type="checkbox" id="rec"> <span id="rec-text">REC</span></label>
+  <button id="btn-sessions">Recordings</button>
+  <button id="btn-offline">Offline map</button>
+  <select id="map-src" title="Map source"><option value="esri">Satellite</option><option value="osm">OpenStreetMap</option></select>
+</header>
+<div id="replay-bar" hidden>
+  <strong>REPLAY</strong> <span id="rp-file" class="muted"></span>
+  <button id="rp-play">Pause</button>
+  <input id="rp-seek" type="range" min="0" max="1" step="0.1" value="0">
+  <span id="rp-time">0:00 / 0:00</span>
+  <select id="rp-speed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select>
+  <button id="rp-stop">Back to live</button>
+</div>
+<main>
+  <div id="map"></div>
+  <aside>
+    <section id="flight">
+      <h2>Flight <span id="fm" class="chip"></span></h2>
+      <div class="grid">
+        <div class="cell" id="c-link"><label>Link</label><b id="v-lq">–</b><small id="v-rssi"></small></div>
+        <div class="cell" id="c-pwr"><label>Power · rate</label><b id="v-pwr">–</b><small id="v-snr"></small></div>
+        <div class="cell" id="c-bat"><label>Battery</label><b id="v-bat">–</b><small id="v-bat2"></small></div>
+        <div class="cell" id="c-gps"><label>GPS</label><b id="v-sats">–</b><small id="v-fix"></small></div>
+        <div class="cell" id="c-alt"><label>Altitude</label><b id="v-alt">–</b><small id="v-vario"></small></div>
+        <div class="cell" id="c-spd"><label>Speed · heading</label><b id="v-spd">–</b><small id="v-hdg"></small></div>
+      </div>
+    </section>
+    <section id="tracker" tabindex="0" title="Arrow keys jog the tracker while this panel has focus (Shift: 10°)">
+      <h2>Tracker <span id="trk-mode" class="chip"></span></h2>
+      <div class="chips"><span id="chip-board" class="chip">Board</span><span id="chip-north" class="chip">NORTH</span><span id="chip-home" class="chip">HOME</span></div>
+      <div id="trk-why" class="why">–</div>
+      <div class="trk-main">
+        <svg id="compass" viewBox="-100 -100 200 200" width="150" height="150" aria-label="Compass">
+          <circle r="88" class="ring"/>
+          <g class="ticks">
+            <line y1="-88" y2="-78"/><line x1="88" x2="78"/><line y1="88" y2="78"/><line x1="-88" x2="-78"/>
+          </g>
+          <text y="-62" class="card">N</text><text x="66" y="5" class="card">E</text>
+          <text y="72" class="card">S</text><text x="-66" y="5" class="card">W</text>
+          <g id="cmp-front"><path d="M0,-88 L-9,-70 L9,-70 Z" class="front"/></g>
+          <g id="cmp-box"><line y2="-70" class="box"/><path d="M0,-76 L-7,-62 L7,-62 Z" class="box-head"/></g>
+          <g id="cmp-plane"><circle cy="-88" r="8" class="plane"/></g>
+          <circle r="4" class="hub"/>
+        </svg>
+        <div class="trk-read">
+          <div><label>Plane</label><b id="v-az">–</b></div>
+          <div><label>Box</label><b id="v-pan">–</b></div>
+          <svg id="tiltg" viewBox="-6 -86 94 92" width="90" height="88" aria-label="Tilt">
+            <path d="M80,0 A80,80 0 0 0 0,-80" class="ring"/><line x2="80" class="ring"/><line y2="-80" class="ring"/>
+            <g id="tg-plane"><circle cx="72" r="6" class="plane"/></g>
+            <g id="tg-box"><line x2="74" class="box"/></g>
+          </svg>
+          <div><label>Plate</label><select id="plate"></select></div>
+        </div>
+      </div>
+      <div class="btns">
+        <button data-op="north" data-desc="The box's front faces north now">NORTH</button>
+        <button data-op="north_from_plane" data-desc="The box's front points at the plane now">NORTH from plane</button>
+        <button data-op="home" data-desc="The tracker is where the plane is now">SET HOME</button>
+        <button data-op="test" data-desc="Move a little right, then up: check the directions">Direction test</button>
+        <button data-op="auto" data-desc="Track the plane">AUTO</button>
+        <button data-op="manual" data-desc="Stop tracking and hold this position">MANUAL</button>
+      </div>
+      <div class="jog">
+        <span></span><button data-jog="0,1" title="Tilt up">▲</button><span></span>
+        <button data-jog="-1,0" title="Pan left">◀</button>
+        <select id="jog-step" title="Jog step"><option value="1">1°</option><option value="10">10°</option></select>
+        <button data-jog="1,0" title="Pan right">▶</button>
+        <span></span><button data-jog="0,-1" title="Tilt down">▼</button><span></span>
+      </div>
+      <div id="trk-reason" class="reason"></div>
+      <div id="inav-note" class="note" hidden>INAV plane detected. Its flight modes and missions come with the gcs.html merge (phase 2).</div>
+    </section>
+    <section id="log"><h2>Events</h2><ol id="events"></ol></section>
+  </aside>
+</main>
+<div id="ctxmenu" hidden>
+  <div id="ctx-pos" class="muted"></div>
+  <button id="ctx-home">Tracker is here (set HOME)</button>
+  <button id="ctx-cancel">Cancel</button>
+</div>
+<dialog id="dlg-sessions">
+  <h2>Recordings</h2>
+  <p class="muted" id="sess-folder"></p>
+  <div class="scroll"><table><thead><tr><th>Started</th><th>Length</th><th>Size</th><th></th></tr></thead><tbody id="sess-rows"></tbody></table></div>
+  <p id="sess-msg"></p>
+  <div class="dlg-btns"><button id="sess-open">Open folder</button><button id="sess-close">Close</button></div>
+</dialog>
+<dialog id="dlg-offline">
+  <h2>Offline map</h2>
+  <p>Downloads satellite tiles for the area on screen, so the map works at the field without internet.
+     Keep areas small: the free tile servers don't allow bulk downloads (limit 3000 tiles).</p>
+  <p>Zoom <input id="off-zmin" type="number" min="1" max="19"> to <input id="off-zmax" type="number" min="1" max="19">
+     <button id="off-est">Count tiles</button></p>
+  <p id="off-info"></p>
+  <progress id="off-prog" value="0" max="1" hidden></progress>
+  <div class="dlg-btns"><button id="off-go" disabled>Download</button><button id="off-cancel" hidden>Stop</button><button id="off-close">Close</button></div>
+</dialog>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

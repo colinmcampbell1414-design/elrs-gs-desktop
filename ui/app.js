@@ -1,0 +1,472 @@
+"use strict";
+// ELRS-GS Desktop UI. Talks to the backend over /ws: Pi messages arrive unchanged,
+// the app's own messages carry "app_ev"; we send Pi commands ({"cmd":...}) and app commands ({"app":...}).
+
+const $ = (id) => document.getElementById(id);
+const S = {
+  ws: null, link: { state: "idle", detail: "", target: "" }, status: null, trk: {}, replay: null,
+  settings: {}, lastRx: 0, ctxLatLng: null, follow: true, track: [], seeking: false, offArea: null,
+};
+const PLATES = ["elrs", "gopro", "universal"];
+
+// ---------- helpers
+const isNum = (v) => typeof v === "number" && isFinite(v);
+const fmt = (v, d = 0, unit = "") => (isNum(v) ? v.toFixed(d) + unit : "–");
+const fmtDist = (m) => (!isNum(m) ? "–" : m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(2)} km`);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function hasFix(g) {
+  return !!g && isNum(g.lat) && isNum(g.lon) && (g.lat !== 0 || g.lon !== 0) && (!isNum(g.sats) || g.sats >= 4);
+}
+function mmss(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + ":" + String(x).padStart(2, "0");
+}
+function dest(lat, lon, brg, dist) {   // point dist m from lat/lon on bearing brg
+  const R = 6371008.8, d = dist / R, b = (brg * Math.PI) / 180, p1 = (lat * Math.PI) / 180, l1 = (lon * Math.PI) / 180;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [(p2 * 180) / Math.PI, (l2 * 180) / Math.PI];
+}
+
+// ---------- backend connection
+function connectWs() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  S.ws = ws;
+  ws.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m && typeof m === "object") handle(m);
+  };
+  ws.onclose = () => {
+    S.ws = null;
+    setLink({ state: "backend", detail: "app backend not reachable, retrying…", target: S.link.target });
+    setTimeout(connectWs, 1000);
+  };
+}
+function send(obj) {
+  if (S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify(obj)); return true; }
+  logEvent({ ev: "app", text: "App backend not reachable: not sent", level: "warn" });
+  return false;
+}
+
+function handle(m) {
+  if (m.app_ev) return handleApp(m);
+  if (m.ev) return handleEvent(m);
+  handleStatus(m);
+}
+
+function handleApp(m) {
+  switch (m.app_ev) {
+    case "snapshot": return applySnapshot(m);
+    case "link": return setLink(m);
+    case "replay": return setReplay(m.replay);
+    case "settings": S.settings = m.settings || {}; setRec(m.recording); return;
+    case "devices": return fillTargets(m);
+    case "sessions": return renderSessions(m);
+    case "exported": return showExported(m);
+    case "tiles_estimate": return showEstimate(m);
+    case "tiles": return showTiles(m);
+  }
+}
+
+function handleEvent(m) {
+  if (m.ev === "hello") { if (m.ver) $("ver").textContent = `Pi ${m.ver}`; return; }
+  if (m.ev === "trk_hello") { fillPlates(m.plates); return; }
+  if (m.ev === "modes") { $("inav-note").hidden = false; return; }
+  logEvent(m);
+}
+
+function applySnapshot(m) {
+  S.settings = m.settings || {};
+  setLink(m.link || S.link);
+  setReplay(m.replay);
+  setRec(m.recording);
+  if (m.tiles) showTiles(m.tiles);
+  const src = S.settings.map_source || "esri";
+  if ($("map-src").value !== src || !tiles) { $("map-src").value = src; setTiles(src); }
+  if (!$("target").value) $("target").value = (m.link && m.link.target) || S.settings.target || "auto";
+  $("events").innerHTML = "";
+  $("inav-note").hidden = true;
+  for (const e of m.events || []) logEvent(e);
+  for (const n of m.named || []) handleEvent(n);
+  S.track = (m.track || []).slice(-4000);
+  trackLine.setLatLngs(S.track);
+  centered = false;
+  if (m.status) handleStatus(m.status, true);
+  else clearView();
+  if (!centered && S.track.length) { map.fitBounds(trackLine.getBounds().pad(0.2)); centered = true; }
+}
+
+// ---------- header
+function setLink(l) {
+  S.link = l;
+  const dot = $("conn-dot");
+  dot.className = "dot " + (l.state === "connected" ? "ok" : l.state === "connecting" || l.state === "waiting" ? "warn" : "bad");
+  const text = {
+    connected: `Connected · ${l.detail}`, connecting: `Connecting to ${l.detail || l.target}…`,
+    waiting: `Not connected: ${l.detail}`, stopped: "Stopped", idle: "Not connected",
+  }[l.state] || l.detail || l.state;
+  $("conn-text").textContent = text;
+  $("conn-text").title = text;
+  if (l.state !== "connected") S.lastRx = 0;
+  updateButtons();
+}
+function setRec(r) {
+  if (!r) return;
+  $("rec").checked = !!r.enabled;
+  $("rec-text").classList.toggle("on", !!(r.enabled && r.file));
+  $("rec-text").title = r.file ? `Recording to ${r.file}` : r.enabled ? "Recording starts with the first message" : "Not recording";
+}
+setInterval(() => {
+  const el = $("age");
+  if (S.replay) { el.textContent = ""; return; }
+  if (S.link.state === "connected" && S.lastRx) {
+    const age = (Date.now() - S.lastRx) / 1000;
+    el.textContent = `data ${age.toFixed(1)} s ago`;
+    el.classList.toggle("warn", age > 1.5);
+  } else el.textContent = "";
+}, 300);
+
+$("btn-connect").onclick = () => send({ app: "connect", target: $("target").value.trim() || "auto" });
+$("target").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-connect").click(); });
+$("target").addEventListener("focus", () => send({ app: "devices" }));
+function fillTargets(m) {
+  const opts = [["auto", "the paired device named ELRS-GS"]];
+  for (const d of m.paired || []) opts.push([d.addr, `${d.name || "unnamed"} (Bluetooth socket)`]);
+  for (const p of m.ports || []) if (p.dir === "outgoing") opts.push([p.port, `COM port for ${p.addr}`]);
+  opts.push(["tcp://127.0.0.1:5761", "tools/fake_pi.py"]);
+  $("targets").innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+}
+$("rec").onchange = () => send({ app: "settings", set: { recording: $("rec").checked } });
+$("map-src").onchange = () => { setTiles($("map-src").value); send({ app: "settings", set: { map_source: $("map-src").value } }); };
+
+// ---------- map
+const map = L.map("map", { zoomControl: true, fadeAnimation: false }).setView([47.398, 8.547], 15);
+let tiles = null, planeMk = null, homeMk = null, centered = false;
+function setTiles(src) {
+  if (tiles) tiles.remove();
+  tiles = L.tileLayer(`/tiles/${src}/{z}/{x}/{y}`, {
+    maxZoom: 21, maxNativeZoom: 19,
+    attribution: src === "osm" ? "© OpenStreetMap contributors" : "Imagery © Esri",
+  }).addTo(map);
+}
+const trackLine = L.polyline([], { color: "#ffb300", weight: 2, opacity: 0.9 }).addTo(map);
+const homeLine = L.polyline([], { color: "#ffffff", weight: 2.5, dashArray: "8 6", opacity: 0.95 }).addTo(map);
+const wedge = L.polygon([], { color: "#4fc3f7", weight: 1, fillOpacity: 0.2 }).addTo(map);
+const planeIcon = L.divIcon({
+  className: "plane-icon", iconSize: [30, 30], iconAnchor: [15, 15],
+  html: '<div class="rot"><svg viewBox="-12 -12 24 24" width="30" height="30"><path d="M0,-11 L8,10 L0,5 L-8,10 Z"/></svg></div>',
+});
+const homeIcon = L.divIcon({ className: "home-icon", html: "<div>H</div>", iconSize: [22, 22], iconAnchor: [11, 11] });
+const Follow = L.Control.extend({
+  onAdd() {
+    const b = L.DomUtil.create("button", "follow on");
+    b.textContent = "Follow plane";
+    L.DomEvent.disableClickPropagation(b);
+    b.onclick = () => { S.follow = !S.follow; b.classList.toggle("on", S.follow); };
+    return b;
+  },
+});
+new Follow({ position: "topright" }).addTo(map);
+map.on("dragstart", () => {
+  if (S.follow) { S.follow = false; document.querySelector(".follow").classList.remove("on"); }
+});
+
+function addTrack(ll) {
+  const last = S.track[S.track.length - 1];
+  if (last && last[0] === ll[0] && last[1] === ll[1]) return;
+  S.track.push(ll);
+  if (S.track.length > 5000) { S.track = S.track.slice(-4000); trackLine.setLatLngs(S.track); }
+  else trackLine.addLatLng(ll);
+}
+
+function updateMap(st, fromSnapshot) {
+  const g = st.gps || {}, t = st.trk || {};
+  if (hasFix(g)) {
+    const ll = [g.lat, g.lon];
+    if (!planeMk) planeMk = L.marker(ll, { icon: planeIcon, interactive: false, zIndexOffset: 1000 }).addTo(map);
+    else planeMk.setLatLng(ll);
+    const rot = planeMk.getElement() && planeMk.getElement().querySelector(".rot");
+    if (rot) rot.style.transform = `rotate(${isNum(g.hdg) ? g.hdg : 0}deg)`;
+    if (!fromSnapshot) addTrack(ll);
+    if (!centered) { map.setView(ll, 16); centered = true; }
+    else if (S.follow && !map.getBounds().pad(-0.15).contains(ll)) map.panTo(ll);
+  } else if (planeMk) { planeMk.remove(); planeMk = null; }
+
+  const h = t.home;
+  if (h && isNum(h.lat) && isNum(h.lon)) {
+    const hl = [h.lat, h.lon];
+    if (!homeMk) homeMk = L.marker(hl, { icon: homeIcon, title: "Tracker (HOME)" }).addTo(map);
+    else homeMk.setLatLng(hl);
+    if (!centered) { map.setView(hl, 16); centered = true; }
+    homeLine.setLatLngs(hasFix(g) ? [hl, [g.lat, g.lon]] : []);
+    if (t.north && isNum(t.front_az)) {   // where the box's front faces
+      const len = Math.min(2000, Math.max(150, isNum(t.dist) ? t.dist * 0.6 : 300));
+      const pts = [hl];
+      for (let a = -10; a <= 10; a += 2) pts.push(dest(h.lat, h.lon, t.front_az + a, len));
+      wedge.setLatLngs(pts);
+    } else wedge.setLatLngs([]);
+  } else {
+    if (homeMk) { homeMk.remove(); homeMk = null; }
+    homeLine.setLatLngs([]);
+    wedge.setLatLngs([]);
+  }
+}
+
+// right-click: "Tracker is here"
+map.on("contextmenu", (e) => {
+  S.ctxLatLng = e.latlng.wrap();
+  $("ctx-pos").textContent = `${S.ctxLatLng.lat.toFixed(6)}, ${S.ctxLatLng.lng.toFixed(6)}`;
+  const reason = baseReason();
+  $("ctx-home").disabled = !!reason;
+  $("ctx-home").title = reason || "Sends set_home with this spot";
+  const m = $("ctxmenu");
+  m.style.left = `${e.originalEvent.clientX}px`;
+  m.style.top = `${e.originalEvent.clientY}px`;
+  m.hidden = false;
+});
+const hideCtx = () => { $("ctxmenu").hidden = true; };
+$("ctx-home").onclick = () => {
+  const ll = S.ctxLatLng;
+  send({ cmd: "trk", op: "set_home", lat: +ll.lat.toFixed(7), lon: +ll.lng.toFixed(7) });
+  hideCtx();
+};
+$("ctx-cancel").onclick = hideCtx;
+document.addEventListener("mousedown", (e) => { if (!$("ctxmenu").contains(e.target)) hideCtx(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
+
+// ---------- status
+function handleStatus(st, fromSnapshot) {
+  S.status = st;
+  if (!S.replay && !fromSnapshot) S.lastRx = Date.now();
+  if (st.ver) $("ver").textContent = `Pi ${st.ver}`;
+  updateFlight(st);
+  updateTracker(st.trk || {});
+  updateMap(st, fromSnapshot);
+}
+function clearView() {
+  S.status = null;
+  updateFlight({});
+  updateTracker({});
+  updateMap({});
+}
+
+const staleGroup = (grp) => !grp || (isNum(grp.age) && grp.age > 3);
+function setText(id, text) { $(id).textContent = text; }
+function updateFlight(st) {
+  const lk = st.link || {}, b = st.bat || {}, g = st.gps || {}, fm = st.fm || {}, va = st.vario || {}, ba = st.baro || {};
+  setText("v-lq", isNum(lk.lq) ? `LQ ${lk.lq}%` : "–");
+  setText("v-rssi", isNum(lk.rssi1) ? `RSSI ${lk.rssi1}${isNum(lk.rssi2) ? " / " + lk.rssi2 : ""} dBm` : "");
+  setText("v-pwr", isNum(lk.pwr) ? `${lk.pwr} mW` : "–");
+  setText("v-snr", [isNum(lk.rate) ? `${lk.rate} Hz` : "", isNum(lk.snr) ? `SNR ${lk.snr} dB` : ""].filter(Boolean).join(" · "));
+  setText("v-bat", isNum(b.v) ? `${b.v.toFixed(2)} V` : "–");
+  setText("v-bat2", [isNum(b.a) ? `${b.a.toFixed(1)} A` : "", isNum(b.mah) ? `${b.mah} mAh` : "", isNum(b.pct) ? `${b.pct}%` : ""].filter(Boolean).join(" · "));
+  setText("v-sats", isNum(g.sats) ? `${g.sats} sats` : "–");
+  setText("v-fix", st.gps ? (hasFix(g) ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}` : "no fix") : "");
+  setText("v-alt", isNum(ba.alt) ? `${ba.alt.toFixed(0)} m` : hasFix(g) && isNum(g.alt) ? `${g.alt.toFixed(0)} m MSL` : "–");
+  setText("v-vario", [isNum(va.v) ? `${va.v > 0 ? "+" : ""}${va.v.toFixed(1)} m/s` : "", hasFix(g) && isNum(g.alt) && isNum(ba.alt) ? `GPS ${g.alt.toFixed(0)} m MSL` : ""].filter(Boolean).join(" · "));
+  setText("v-spd", isNum(g.spd) ? `${(g.spd * 3.6).toFixed(0)} km/h` : "–");   // assumes m/s: check against the Pi
+  setText("v-hdg", isNum(g.hdg) ? `${g.hdg.toFixed(0)}°` : "");
+  setText("fm", fm.mode || "");
+  const cells = { "c-link": st.link, "c-pwr": st.link, "c-bat": st.bat, "c-gps": st.gps, "c-alt": st.baro || st.gps, "c-spd": st.gps };
+  for (const [id, grp] of Object.entries(cells)) $(id).classList.toggle("stale", !!st.up && staleGroup(grp));
+}
+
+// ---------- tracker
+function chip(id, cls, text) { const el = $(id); el.className = "chip " + cls; el.textContent = text; }
+function updateTracker(t) {
+  S.trk = t;
+  const known = Object.keys(t).length > 0;
+  chip("chip-board", t.board === true ? "ok" : t.board === false ? "bad" : "", t.board === false ? "No board" : "Board");
+  chip("chip-north", t.north ? "ok" : "", "NORTH");
+  chip("chip-home", t.home ? "ok" : "", "HOME");
+  setText("trk-mode", (t.mode || "").toUpperCase());
+  $("trk-why").textContent = t.err ? `Error: ${t.err}` : t.why || (known ? "" : "–");
+  $("trk-why").classList.toggle("err", !!t.err);
+  setText("v-az", isNum(t.az) ? `${t.az.toFixed(0)}° · ${fmt(t.el, 0, "°")} up · ${fmtDist(t.dist)}` : "–");
+  setText("v-pan", [isNum(t.front_az) && t.north ? `front ${t.front_az.toFixed(0)}°` : "",
+    isNum(t.pan_deg) ? `pan ${t.pan_deg.toFixed(0)}°` : "", isNum(t.tilt_deg) ? `tilt ${t.tilt_deg.toFixed(0)}°` : ""]
+    .filter(Boolean).join(" · ") || "–");
+  drawCompass(t);
+  if (t.plate && $("plate").value !== t.plate && document.activeElement !== $("plate")) {
+    if (![...$("plate").options].some((o) => o.value === t.plate)) fillPlates([...PLATES, t.plate]);
+    $("plate").value = t.plate;
+  }
+  updateButtons();
+}
+function show(el, on, transform) {
+  el.style.display = on ? "" : "none";
+  if (on && transform) el.setAttribute("transform", transform);
+}
+function drawCompass(t) {
+  const front = isNum(t.front_az) && t.north;
+  show($("cmp-front"), front, `rotate(${t.front_az})`);
+  show($("cmp-box"), front && isNum(t.pan_deg), `rotate(${(t.front_az || 0) + (t.pan_deg || 0)})`);
+  show($("cmp-plane"), isNum(t.az), `rotate(${t.az})`);
+  show($("tg-box"), isNum(t.tilt_deg), `rotate(${-Math.max(0, Math.min(90, t.tilt_deg || 0))})`);
+  show($("tg-plane"), isNum(t.el), `rotate(${-Math.max(-5, Math.min(90, t.el || 0))})`);
+}
+function fillPlates(list) {
+  const cur = $("plate").value || S.trk.plate;
+  $("plate").innerHTML = (list && list.length ? list : PLATES).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  if (cur) $("plate").value = cur;
+}
+fillPlates(PLATES);
+
+function baseReason() {
+  if (S.replay) return "Replaying a recording: go back to live first";
+  if (S.link.state !== "connected") return "Not connected to the Pi";
+  return null;
+}
+function reasons() {
+  const base = baseReason(), t = S.trk || {}, fix = hasFix((S.status || {}).gps);
+  const noBoard = t.board === false ? "No tracker board connected" : null;
+  return {
+    north: base,
+    north_from_plane: base || (!t.home ? "Set HOME first" : !fix ? "No plane GPS fix yet" : null),
+    home: base || (!fix ? "No plane GPS fix yet: right-click the map to set HOME there" : null),
+    test: base || noBoard,
+    auto: base || noBoard || (!t.north ? "Set NORTH first" : !t.home ? "Set HOME first" : null),
+    manual: base || noBoard,
+    jog: base || noBoard,
+    plate: base,
+  };
+}
+function updateButtons() {
+  const r = reasons();
+  for (const b of document.querySelectorAll("[data-op]")) {
+    const why = r[b.dataset.op];
+    b.disabled = !!why;
+    b.title = why || b.dataset.desc || "";
+  }
+  for (const b of document.querySelectorAll("[data-jog]")) { b.disabled = !!r.jog; b.title = r.jog || b.title; }
+  $("jog-step").disabled = !!r.jog;
+  $("plate").disabled = !!r.plate;
+  $("trk-reason").textContent = baseReason() || "";
+}
+for (const b of document.querySelectorAll("[data-op]")) {
+  b.onclick = () => {
+    const op = b.dataset.op, c = { cmd: "trk", op };
+    if (op === "manual") { c.pan = isNum(S.trk.pan_deg) ? S.trk.pan_deg : 0; c.tilt = isNum(S.trk.tilt_deg) ? S.trk.tilt_deg : 0; }
+    send(c);
+  };
+}
+function jog(dx, dy, step) {
+  if (reasons().jog) return;
+  send({ cmd: "trk", op: "jog", pan: dx * step, tilt: dy * step });
+}
+for (const b of document.querySelectorAll("[data-jog]")) {
+  const [dx, dy] = b.dataset.jog.split(",").map(Number);
+  b.onclick = () => jog(dx, dy, +$("jog-step").value);
+}
+$("tracker").addEventListener("keydown", (e) => {
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (!dir || e.target.tagName === "SELECT") return;
+  e.preventDefault();
+  jog(dir[0], dir[1], e.shiftKey ? 10 : +$("jog-step").value);
+});
+$("plate").onchange = () => send({ cmd: "trk", op: "plate", plate: $("plate").value });
+
+// ---------- event log
+function logEvent(m) {
+  const li = document.createElement("li");
+  li.className = m.level || (m.ev === "err" ? "error" : "info");
+  const ts = isNum(m.t) ? new Date(m.t * 1000) : new Date();
+  const text = m.text != null ? m.text : JSON.stringify(m);
+  li.innerHTML = `<time>${ts.toLocaleTimeString()}</time><span class="src">${esc(m.ev)}</span>${esc(text)}`;
+  const ol = $("events");
+  ol.prepend(li);
+  while (ol.children.length > 300) ol.lastChild.remove();
+}
+
+// ---------- replay
+function setReplay(r) {
+  const was = !!S.replay;
+  S.replay = r || null;
+  $("replay-bar").hidden = !r;
+  if (r) {
+    setText("rp-file", r.file);
+    setText("rp-play", r.state === "playing" ? "Pause" : r.state === "ended" ? "Replay" : "Play");
+    $("rp-seek").max = String(r.len || 1);
+    if (!S.seeking) $("rp-seek").value = String(r.pos);
+    setText("rp-time", `${mmss(r.pos)} / ${mmss(r.len)}`);
+    if (document.activeElement !== $("rp-speed")) $("rp-speed").value = String(r.speed);
+  }
+  if (was !== !!r) updateButtons();
+}
+$("rp-play").onclick = () => send({ app: "replay_ctl", op: S.replay && S.replay.state === "playing" ? "pause" : "play" });
+$("rp-seek").addEventListener("input", () => { S.seeking = true; });
+$("rp-seek").addEventListener("change", () => { S.seeking = false; send({ app: "replay_ctl", op: "seek", value: +$("rp-seek").value }); });
+$("rp-speed").onchange = () => send({ app: "replay_ctl", op: "speed", value: +$("rp-speed").value });
+$("rp-stop").onclick = () => send({ app: "replay_ctl", op: "stop" });
+
+// ---------- recordings dialog
+$("btn-sessions").onclick = () => { setText("sess-msg", ""); send({ app: "sessions" }); $("dlg-sessions").showModal(); };
+$("sess-close").onclick = () => $("dlg-sessions").close();
+$("sess-open").onclick = () => send({ app: "open", what: "folder" });
+function renderSessions(m) {
+  setText("sess-folder", m.folder || "");
+  const cur = m.recording && m.recording.file;
+  const rows = (m.items || []).map((s) => {
+    const start = isNum(s.start) ? new Date(s.start * 1000).toLocaleString() : s.name;
+    const size = s.size > 1e6 ? `${(s.size / 1e6).toFixed(1)} MB` : `${Math.ceil(s.size / 1e3)} kB`;
+    const n = esc(s.name);
+    return `<tr><td title="${n}">${esc(start)}${s.name === cur ? ' <span class="chip bad">recording</span>' : ""}</td>
+      <td>${mmss(s.duration || 0)}</td><td>${size}</td>
+      <td><button data-replay="${n}">Replay</button><button data-export="${n}" data-fmt="kml" title="Google Earth">KML</button><button data-export="${n}" data-fmt="gpx">GPX</button><button data-export="${n}" data-fmt="csv">CSV</button></td></tr>`;
+  });
+  $("sess-rows").innerHTML = rows.join("") || '<tr><td colspan="4" class="muted">No recordings yet.</td></tr>';
+  for (const b of $("sess-rows").querySelectorAll("[data-replay]")) {
+    b.onclick = () => { send({ app: "replay", file: b.dataset.replay, speed: 1 }); $("dlg-sessions").close(); };
+  }
+  for (const b of $("sess-rows").querySelectorAll("[data-export]")) {
+    b.onclick = () => { setText("sess-msg", "Exporting…"); send({ app: "export", file: b.dataset.export, fmt: b.dataset.fmt }); };
+  }
+}
+function showExported(m) {
+  const p = $("sess-msg");
+  p.innerHTML = `Saved <b>${esc(m.name)}</b>. <button id="sess-open-file">Open</button>` +
+    (m.fmt === "kml" ? ' <span class="muted">(opens in Google Earth if it is installed)</span>' : "");
+  $("sess-open-file").onclick = () => send({ app: "open", what: "file", file: m.name });
+}
+
+// ---------- offline map dialog
+function currentArea() {
+  const b = map.getBounds();
+  return [b.getSouth(), Math.max(-180, b.getWest()), b.getNorth(), Math.min(180, b.getEast())];
+}
+$("btn-offline").onclick = () => {
+  const z = Math.max(1, Math.min(18, map.getZoom()));
+  $("off-zmin").value = z;
+  $("off-zmax").value = Math.min(z + 3, 18);
+  setText("off-info", "Count the tiles first.");
+  $("off-go").disabled = true;
+  $("dlg-offline").showModal();
+};
+$("off-close").onclick = () => $("dlg-offline").close();
+const offReq = () => ({ src: "esri", bbox: S.offArea, zmin: +$("off-zmin").value, zmax: +$("off-zmax").value });
+$("off-est").onclick = () => { S.offArea = currentArea(); send({ app: "tiles_estimate", ...offReq() }); };
+$("off-zmin").oninput = $("off-zmax").oninput = () => { $("off-go").disabled = true; };
+$("off-go").onclick = () => { $("off-go").disabled = true; send({ app: "tiles_download", ...offReq() }); };
+$("off-cancel").onclick = () => send({ app: "tiles_cancel" });
+function showEstimate(m) {
+  const mb = (m.total * 0.025).toFixed(0);
+  setText("off-info", m.ok
+    ? `${m.total} tiles (about ${mb} MB), ${m.cached} already saved.`
+    : `${m.total ? m.total + " tiles. " : ""}${m.problem}`);
+  $("off-go").disabled = !m.ok;
+}
+function showTiles(m) {
+  const running = m.state === "running";
+  $("off-prog").hidden = false;
+  $("off-prog").max = m.total || 1;
+  $("off-prog").value = m.done;
+  $("off-cancel").hidden = !running;
+  setText("off-info", running ? `Downloading: ${m.done} of ${m.total}…`
+    : `${{ done: "Done", cancelled: "Stopped", error: "Stopped" }[m.state] || m.state}: ${m.fetched} downloaded, ` +
+      `${m.skipped} already saved, ${m.failed} failed. ${m.message || ""}`);
+  if (!running && tiles) tiles.redraw();
+}
+
+connectWs();
