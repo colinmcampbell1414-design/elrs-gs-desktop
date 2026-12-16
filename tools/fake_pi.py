@@ -74,6 +74,11 @@ def _loop_length(pts) -> float:
     return sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
 
 
+def _angle_diff(a: float, b: float) -> float:
+    """a - b in -180..180."""
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
 def _ev(text: str, level: str = "info") -> dict:
     return {"ev": "trk", "text": text, "level": level}
 
@@ -91,7 +96,8 @@ def _num(v, name: str) -> float:
 class Sim:
     """The simulated plane and the stand-in tracker. Pure: no threads, no sockets."""
 
-    def __init__(self, gps_delay: float = 8.0, takeoff: float = 20.0, clock=time.monotonic):
+    def __init__(self, gps_delay: float = 8.0, takeoff: float = 20.0, clock=time.monotonic,
+                 pan_rate: float | None = None, tilt_rate: float | None = None):
         self.clock = clock
         self.t0 = clock()
         self.gps_delay = gps_delay
@@ -107,8 +113,13 @@ class Sim:
         self.front_az: float | None = None
         self.home: dict | None = None
         self.plate = "elrs"
-        self.pan = 0.0              # degrees from the box's front, clockwise
+        self.pan = 0.0              # degrees from the box's front, clockwise (where the box is)
         self.tilt = 0.0
+        self.pan_t = 0.0            # where it is going
+        self.tilt_t = 0.0
+        self.pan_rate = pan_rate    # degrees/second; None moves at once, 0 is a stalled motor
+        self.tilt_rate = tilt_rate
+        self._slew_at = 0.0
         self.test_until = 0.0
 
     def now(self) -> float:
@@ -185,14 +196,15 @@ class Sim:
                 self.mode = "auto"
                 return [_ev("AUTO: tracking the plane")]
             if op == "manual":
-                self.mode = "manual"
-                self.pan = _num(cmd.get("pan", self.pan), "pan") % 360.0
-                self.tilt = min(90.0, max(0.0, _num(cmd.get("tilt", self.tilt), "tilt")))
-                return [_ev(f"MANUAL: pan {self.pan:.0f}°, tilt {self.tilt:.0f}°")]
+                pan = _num(cmd.get("pan", self.pan_t), "pan") % 360.0
+                tilt = min(90.0, max(0.0, _num(cmd.get("tilt", self.tilt_t), "tilt")))
+                self.mode, self.pan_t, self.tilt_t = "manual", pan, tilt
+                return [_ev(f"MANUAL: pan {pan:.0f}°, tilt {tilt:.0f}°")]
             if op == "jog":
+                dp, dt = _num(cmd.get("pan", 0), "pan"), _num(cmd.get("tilt", 0), "tilt")
                 self.mode = "manual"
-                self.pan = (self.pan + _num(cmd.get("pan", 0), "pan")) % 360.0
-                self.tilt = min(90.0, max(0.0, self.tilt + _num(cmd.get("tilt", 0), "tilt")))
+                self.pan_t = (self.pan_t + dp) % 360.0
+                self.tilt_t = min(90.0, max(0.0, self.tilt_t + dt))
                 return []
             if op == "plate":
                 p = cmd.get("plate")
@@ -206,6 +218,15 @@ class Sim:
             return [_ev(f"{op}: {e}", "error")]
         return [_ev(f"Unknown tracker op {op!r}", "error")]
 
+    def _slew(self, t: float) -> None:
+        dt, self._slew_at = max(0.0, t - self._slew_at), t
+        d = _angle_diff(self.pan_t, self.pan)           # the short way round
+        step = abs(d) if self.pan_rate is None else self.pan_rate * dt
+        self.pan = self.pan_t if abs(d) <= step else (self.pan + math.copysign(step, d)) % 360.0
+        d = self.tilt_t - self.tilt
+        step = abs(d) if self.tilt_rate is None else self.tilt_rate * dt
+        self.tilt = self.tilt_t if abs(d) <= step else self.tilt + math.copysign(step, d)
+
     def trk_status(self, t: float) -> dict:
         pf = self.plane_fix(t)
         testing = t < self.test_until
@@ -215,18 +236,21 @@ class Sim:
             az = geo.bearing(self.home["lat"], self.home["lon"], pf["lat"], pf["lon"])
             el = geo.elevation(dist, pf["alt"] - self.home["alt"])
         if self.mode == "auto" and az is not None and not testing:
-            self.pan = (az - (self.front_az or 0.0)) % 360.0
-            self.tilt = min(90.0, max(0.0, el))
+            self.pan_t = (az - (self.front_az or 0.0)) % 360.0
+            self.tilt_t = min(90.0, max(0.0, el))
+        self._slew(t)
+        moving = _angle_diff(self.pan_t, self.pan) != 0 or self.tilt != self.tilt_t
         if not self.board:
             why = "No tracker board connected"
         elif testing:
             why = "Direction test running"
+        elif self.mode == "manual":
+            why = (f"Manual: moving to pan {self.pan_t:.0f}°, tilt {self.tilt_t:.0f}°" if moving
+                   else f"Manual: pan {self.pan:.0f}°, tilt {self.tilt:.0f}°")
         elif not self.north:
             why = "Waiting for NORTH"
         elif not self.home:
             why = "Waiting for SET HOME"
-        elif self.mode == "manual":
-            why = f"Manual: pan {self.pan:.0f}°, tilt {self.tilt:.0f}°"
         elif self.mode == "auto":
             why = (f"Tracking: {az:.0f}° {el:.0f}° up, {dist:.0f} m" if az is not None
                    else "Auto: waiting for plane GPS")
@@ -416,10 +440,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rate", type=float, default=4.0, help="status lines per second")
     ap.add_argument("--gps-delay", type=float, default=8.0, help="seconds until the plane's GPS has a fix")
     ap.add_argument("--takeoff", type=float, default=20.0, help="seconds until the plane takes off")
+    ap.add_argument("--pan-rate", type=float, default=60.0, help="pan speed, degrees/second (0: stalled)")
+    ap.add_argument("--tilt-rate", type=float, default=30.0, help="tilt speed, degrees/second (0: stalled)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print connections and commands")
     args = ap.parse_args(argv)
     log = (lambda s: print(f"{time.strftime('%H:%M:%S')} {s}", flush=True)) if args.verbose else None
-    pi = FakePi(args.host, args.port, args.rate, Sim(args.gps_delay, args.takeoff), log).start()
+    pi = FakePi(args.host, args.port, args.rate, Sim(args.gps_delay, args.takeoff, pan_rate=args.pan_rate, tilt_rate=args.tilt_rate), log).start()
     print(f"fake_pi on tcp://{args.host}:{pi.port} (Ctrl+C to stop)", flush=True)
     try:
         while True:

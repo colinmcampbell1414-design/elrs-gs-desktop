@@ -63,6 +63,18 @@ svg .hub { fill: #56677a; }
 .jog { display: grid; grid-template-columns: repeat(3, 46px); gap: 4px; justify-content: center; margin-top: 8px; }
 .jog select { padding: 4px 2px; }
 .reason { color: var(--warn); min-height: 17px; margin-top: 6px; }
+#motor { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+#motor summary { cursor: pointer; font-weight: 600; }
+.mt-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.mt-row input { width: 64px; padding: 4px 5px; }
+.mt-row #mt-repeats { width: 46px; }
+.mt-row select { flex: 1; min-width: 0; }
+button.stop { width: 100%; margin-top: 8px; background: #7a2020; border-color: #a33; font-weight: 700; letter-spacing: .05em; }
+button.stop:hover:not(:disabled) { background: #952828; }
+.mt-status { margin-top: 6px; color: var(--muted, #9aa); min-height: 17px; }
+.mt-status.ok { color: var(--ok, #5c5); } .mt-status.warn { color: var(--warn); }
+.mt-results { margin: 4px 0 0; padding-left: 22px; max-height: 120px; overflow-y: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mt-results li.bad { color: var(--bad, #e66); } .mt-results li.blind { color: var(--muted, #9aa); }
 .note { color: var(--muted); margin-top: 6px; }
 
 #events { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; font-size: 12px; }

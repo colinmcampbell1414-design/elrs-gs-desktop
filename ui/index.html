@@ -84,11 +84,35 @@
       <div class="jog">
         <span></span><button data-jog="0,1" title="Tilt up">▲</button><span></span>
         <button data-jog="-1,0" title="Pan left">◀</button>
-        <select id="jog-step" title="Jog step"><option value="1">1°</option><option value="10">10°</option></select>
+        <select id="jog-step" title="Jog step"><option value="0.5">0.5°</option><option value="1" selected>1°</option><option value="5">5°</option><option value="10">10°</option><option value="45">45°</option><option value="90">90°</option></select>
         <button data-jog="1,0" title="Pan right">▶</button>
         <span></span><button data-jog="0,-1" title="Tilt down">▼</button><span></span>
       </div>
       <div id="trk-reason" class="reason"></div>
+      <details id="motor" open>
+        <summary>Motor test</summary>
+        <div class="mt-row">
+          <label>Pan <input id="mt-pan" type="number" min="0" max="359.9" step="any" value="0"></label>
+          <label>Tilt <input id="mt-tilt" type="number" min="0" max="90" step="any" value="0"></label>
+          <button id="mt-go" title="Move to this pan/tilt (MANUAL)">Go</button>
+          <button id="mt-park" title="Move to pan 0°, tilt 0°">Park 0/0</button>
+        </div>
+        <div class="mt-row">
+          <select id="mt-pattern" title="Test pattern">
+            <option value="pan_sweep">Pan sweep 0→90→180→270→0</option>
+            <option value="tilt_sweep">Tilt sweep 0→30→60→90→0</option>
+            <option value="both">Pan + tilt together</option>
+            <option value="pan_repeat">Pan 0↔90 (repeatability)</option>
+            <option value="tilt_repeat">Tilt 0↔60 (repeatability)</option>
+            <option value="fine">Pan 1° steps to 10°</option>
+          </select>
+          <label title="Run the pattern this many times">× <input id="mt-repeats" type="number" min="1" max="20" step="1" value="1"></label>
+          <button id="mt-run">Run</button>
+        </div>
+        <button id="mt-stop" class="stop" title="Stop the test and hold the box where it is (Esc)">STOP</button>
+        <div id="mt-status" class="mt-status">Pans and tilts the box through a pattern, timing each move. Put a pencil mark on the base and plate to spot lost steps.</div>
+        <ol id="mt-results" class="mt-results"></ol>
+      </details>
       <div id="inav-note" class="note" hidden>INAV plane detected. Its flight modes and missions come with the gcs.html merge (phase 2).</div>
     </section>
     <section id="log"><h2>Events</h2><ol id="events"></ol></section>

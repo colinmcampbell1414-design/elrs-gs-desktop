@@ -204,3 +204,31 @@ def test_second_copy_cannot_take_the_port(stack):
     _, backend, bridge = stack
     with pytest.raises(OSError):
         Bridge(backend, resource_dir() / "ui", port=bridge.port).start()
+
+
+def test_motor_test_runs_and_stops(stack):
+    pi, backend, bridge = stack
+    c = Client(bridge.port, origin=f"http://127.0.0.1:{bridge.port}")
+    try:
+        c.until(is_status)
+        c.send({"app": "motor_test", "pattern": "pan_repeat", "repeats": 1})
+        done = c.until(lambda m: m.get("app_ev") == "motor" and m["motor"]["state"] != "running", timeout=15)
+        assert done["motor"]["state"] == "done" and done["motor"]["reached"] == 3, done
+        assert [(m["pan"], m["tilt"]) for m in pi.received if m.get("op") == "manual"] == [(0, 0), (90, 0), (0, 0)]
+        assert "All 3 moves arrived" in c.until(lambda m: m.get("ev") == "app")["text"]
+
+        c.send({"app": "motor_test", "pattern": "pan_sweep", "repeats": 5})
+        c.until(lambda m: m.get("app_ev") == "motor" and m["motor"]["state"] == "running")
+        c.send({"cmd": "trk", "op": "jog", "pan": 1, "tilt": 0})       # the user takes over
+        st = c.until(lambda m: m.get("app_ev") == "motor" and m["motor"]["state"] != "running")
+        assert st["motor"]["state"] == "stopped" and "another tracker command" in st["motor"]["note"]
+
+        c.send({"app": "motor_test", "pattern": "bogus"})
+        assert "unknown pattern" in c.until(lambda m: m.get("ev") == "app" and m["level"] == "error")["text"]
+        n = len(pi.received)
+        c.send({"app": "motor_stop"})                                    # holds where it is
+        c.until(lambda m: is_status(m))
+        time.sleep(0.3)
+        assert any(m.get("op") == "manual" for m in pi.received[n:])
+    finally:
+        c.close()

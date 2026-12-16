@@ -67,6 +67,7 @@ function handleApp(m) {
     case "exported": return showExported(m);
     case "tiles_estimate": return showEstimate(m);
     case "tiles": return showTiles(m);
+    case "motor": return showMotor(m.motor);
   }
 }
 
@@ -83,6 +84,7 @@ function applySnapshot(m) {
   setReplay(m.replay);
   setRec(m.recording);
   if (m.tiles) showTiles(m.tiles);
+  showMotor(m.motor);
   const src = S.settings.map_source || "esri";
   if ($("map-src").value !== src || !tiles) { $("map-src").value = src; setTiles(src); }
   if (!$("target").value) $("target").value = (m.link && m.link.target) || S.settings.target || "auto";
@@ -302,7 +304,8 @@ function show(el, on, transform) {
 function drawCompass(t) {
   const front = isNum(t.front_az) && t.north;
   show($("cmp-front"), front, `rotate(${t.front_az})`);
-  show($("cmp-box"), front && isNum(t.pan_deg), `rotate(${(t.front_az || 0) + (t.pan_deg || 0)})`);
+  // without NORTH the box is drawn from its own front (front at the top), so bench moves still show
+  show($("cmp-box"), isNum(t.pan_deg), `rotate(${(front ? t.front_az : 0) + (t.pan_deg || 0)})`);
   show($("cmp-plane"), isNum(t.az), `rotate(${t.az})`);
   show($("tg-box"), isNum(t.tilt_deg), `rotate(${-Math.max(0, Math.min(90, t.tilt_deg || 0))})`);
   show($("tg-plane"), isNum(t.el), `rotate(${-Math.max(-5, Math.min(90, t.el || 0))})`);
@@ -330,6 +333,7 @@ function reasons() {
     auto: base || noBoard || (!t.north ? "Set NORTH first" : !t.home ? "Set HOME first" : null),
     manual: base || noBoard,
     jog: base || noBoard,
+    motor: base || noBoard,
     plate: base,
   };
 }
@@ -342,6 +346,9 @@ function updateButtons() {
   }
   for (const b of document.querySelectorAll("[data-jog]")) { b.disabled = !!r.jog; b.title = r.jog || b.title; }
   $("jog-step").disabled = !!r.jog;
+  const running = !!(S.motor && S.motor.state === "running");
+  for (const id of ["mt-go", "mt-park", "mt-run"]) { const b = $(id); b.dataset.desc ??= b.title; b.disabled = !!r.motor || (running && id === "mt-run"); b.title = r.motor || b.dataset.desc; }
+  $("mt-stop").disabled = !!baseReason();
   $("plate").disabled = !!r.plate;
   $("trk-reason").textContent = baseReason() || "";
 }
@@ -362,10 +369,45 @@ for (const b of document.querySelectorAll("[data-jog]")) {
 }
 $("tracker").addEventListener("keydown", (e) => {
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-  if (!dir || e.target.tagName === "SELECT") return;
+  if (!dir || e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
   e.preventDefault();
   jog(dir[0], dir[1], e.shiftKey ? 10 : +$("jog-step").value);
 });
+// ---------- motor (stepper) bench test
+function goTo(pan, tilt) {
+  if (reasons().motor) return;
+  if (!isNum(pan) || !isNum(tilt) || tilt < 0 || tilt > 90) { logEvent({ ev: "app", text: "Go to: pan is any angle, tilt 0 to 90°", level: "warn" }); return; }
+  send({ cmd: "trk", op: "manual", pan: ((pan % 360) + 360) % 360, tilt });
+}
+$("mt-go").onclick = () => goTo(parseFloat($("mt-pan").value), parseFloat($("mt-tilt").value));
+$("mt-park").onclick = () => goTo(0, 0);
+$("mt-run").onclick = () => {
+  if (reasons().motor) return;
+  const n = Math.max(1, Math.min(20, parseInt($("mt-repeats").value, 10) || 1));
+  $("mt-repeats").value = n;
+  send({ app: "motor_test", pattern: $("mt-pattern").value, repeats: n });
+};
+$("mt-stop").onclick = () => send({ app: "motor_stop" });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !document.querySelector("dialog[open]") && !$("mt-stop").disabled) send({ app: "motor_stop" });
+});
+function showMotor(m) {
+  S.motor = m || null;
+  updateButtons();
+  const st = $("mt-status"), list = $("mt-results");
+  if (!m) return;
+  const tgt = m.target ? `pan ${m.target[0]}°, tilt ${m.target[1]}°` : "";
+  st.className = "mt-status " + (m.state === "done" && !m.missed ? "ok" : m.state === "running" ? "" : "warn");
+  st.textContent = m.state === "running" ? `${m.title}: move ${m.step} of ${m.total} → ${tgt}` : `${m.title}: ${m.note || m.state}`;
+  list.innerHTML = (m.results || []).map((r) => {
+    const cls = r.ok === false ? "bad" : r.ok === null ? "blind" : "";
+    const what = r.ok === true ? `arrived in ${r.secs.toFixed(1)} s`
+      : r.ok === false ? `NOT arrived after ${r.secs.toFixed(0)} s${r.at ? ` (at ${r.at[0]}°, ${r.at[1]}°)` : ""}` : "no position reported";
+    return `<li class="${cls}">pan ${r.pan}°, tilt ${r.tilt}°: ${what}</li>`;
+  }).join("");
+  list.scrollTop = list.scrollHeight;
+}
+
 $("plate").onchange = () => send({ cmd: "trk", op: "plate", plate: $("plate").value });
 
 // ---------- event log

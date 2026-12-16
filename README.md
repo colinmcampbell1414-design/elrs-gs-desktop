@@ -11,6 +11,7 @@ Windows ground-station app for the ELRS-GS Pi (tracker edition v3.3-aat), over B
 | M2 fake_pi | Done, with a **stand-in tracker**; swap in the real `tracker.py` + `FakeMarlin` later |
 | M3 bridge + window | Done: own UI (map, flight data, events). The INAV mission planner from `gcs.html` is phase 2 |
 | M4 tracker panel | Done: NORTH, NORTH from plane, SET HOME, direction test, AUTO, MANUAL, jog (buttons + arrow keys), plate, compass, tilt gauge, right-click "Tracker is here" |
+| Motor (stepper) test | Done: go to pan/tilt, Park 0/0, jog 0.5°–90°, patterns (pan/tilt sweeps, repeatability, 1° steps) ×1–20 with per-move arrival times, STOP (button or Esc) holds where it is |
 | M5 record / replay / export | Done: recording on by default, replay 1–10× with seek, KML / GPX / CSV |
 | M6 offline map | Done: tiles cached as you browse; "Offline map" downloads the satellite area on screen (≤ 3000 tiles) |
 | M7 packaging | Done: `dist\ELRS-GS\ELRS-GS.exe` builds and runs. Field checklist not run |
@@ -21,13 +22,20 @@ Windows ground-station app for the ELRS-GS Pi (tracker edition v3.3-aat), over B
 2. Same with `COM9`. Turn the Pi off and on: it reconnects by itself.
 3. Open the app, mwp connected at the same time: both work.
 4. NORTH, SET HOME, direction test, jog: the box moves the right way.
+   Stepper bench test (Tracker → Motor test, NORTH/HOME not needed): mark the base and plate with a
+   pencil; Park 0/0; run "Pan 0↔90" and "Tilt 0↔60" ×10: the marks still line up afterwards (no lost
+   steps). Run the pan and tilt sweeps: no stalls or skipping, cables don't wind up past 270°. "Pan 1°
+   steps": every step visibly moves. Try STOP / Esc mid-move: the box stops. Move times are only
+   measured if the Pi reports `pan_deg` / `tilt_deg`; otherwise each step waits 3 s and you judge by eye.
 5. Walk the plane 50 m around the tracker; check Bluetooth range to the box.
 6. Record 30 min, replay it, open the KML in Google Earth.
 
 **Check against the Pi code** (fake_pi was written from the plan, not the Pi's source): the `hello` /
 `trk_hello` event shapes, telemetry field names (`link.rssi1`, `gps.sats`, ...), the units of `gps.spd`
 (the UI assumes m/s), whether `gps.alt` is MSL (KML uses it as absolute altitude), the `trk` fields
-(`tilt`, `side`; `pan_deg` exists only in fake_pi), and what `set_home` does without `alt`
+(`tilt`, `side`; `pan_deg` / `tilt_deg` exist only in fake_pi, and the motor test uses them to time moves),
+whether `manual` takes absolute `pan` (0–360 from the box's front) and `tilt` (0–90) and moves there
+at once (the motor test and Go/Park send it), the pan range/wrap of the real box, and what `set_home` does without `alt`
 (the map's right-click sends lat/lon only).
 
 ## Run from source
@@ -35,9 +43,9 @@ Windows ground-station app for the ELRS-GS Pi (tracker edition v3.3-aat), over B
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 67 tests
+.\.venv\Scripts\python -m pytest                                  # 76 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
-.\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ...
+.\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it
 .\.venv\Scripts\python -m app.main --browser                      # no window: open http://127.0.0.1:47615/
 .\.venv\Scripts\python -m app.link --list                         # paired devices and Bluetooth COM ports

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from app import export
 from app import settings as settings_mod
+from app.motortest import MotorTest
 from app.link import Link, bluetooth_com_ports, paired_devices, parse_target
 from app.recorder import Player, Recorder, list_sessions, load_session
 from app.tiles import SOURCES, TileCache, TileJob, count_tiles, validate_area
@@ -87,6 +88,8 @@ class Backend:
         self.clients: set = set()
         self.lock = threading.RLock()
         self._gen = 0
+        self.motor: MotorTest | None = None
+        self.status_t = 0.0      # when the last live status came in (monotonic)
 
     # --- life cycle
 
@@ -102,9 +105,12 @@ class Backend:
             link, self.link = self.link, None
             player, self.player = self.player, None
             job = self.tile_job
+            motor = self.motor
             self._gen += 1
         if job:
             job.cancel()
+        if motor:
+            motor.cancel()
         if player:
             player.stop()
         if link:
@@ -116,6 +122,7 @@ class Backend:
 
     def connect(self, target: str, save: bool = True) -> None:
         parse_target(target)  # ValueError for a bad target
+        self._stop_motor("Reconnecting")
         with self.lock:
             old, self.link = self.link, None
             self._gen += 1
@@ -143,6 +150,8 @@ class Backend:
             if gen != self._gen:
                 return
             self.recorder.write(msg, t)
+            if msg.get("ev") is None:
+                self.status_t = time.monotonic()
             out = self.live.update(msg, t)
             if self.player is None:
                 self._broadcast(out)
@@ -153,6 +162,8 @@ class Backend:
                 return
             self.link_info = {"state": state, "detail": detail, "target": self.link_info["target"]}
             self._broadcast({"app_ev": "link", **self.link_info})
+        if state != "connected":
+            self._stop_motor("Link to the Pi lost")
 
     # --- UI clients (one thread per WebSocket)
 
@@ -189,6 +200,8 @@ class Backend:
             elif link is None:
                 self._notice(ws, "Not connected: nothing to send to", "warn")
             else:
+                if msg.get("cmd") == "trk":
+                    self._stop_motor("Stopped: another tracker command was sent")
                 link.send(msg)  # the link sends its own notice if it can't
             return
         app = msg.get("app")
@@ -260,6 +273,7 @@ class Backend:
                 if self.player is holder.get("p"):
                     self._broadcast({"app_ev": "replay", "replay": info})
 
+        self._stop_motor("Stopped: replay started")
         p = Player(records, emit, on_seek, on_progress, speed=float(msg.get("speed", 1)), name=path.name)
         with self.lock:
             old, self.player = self.player, p
@@ -334,6 +348,63 @@ class Backend:
         if self.tile_job:
             self.tile_job.cancel()
 
+    # --- stepper bench test
+
+    def _live_pos(self):
+        """(pan, tilt) the Pi last reported, or None if it doesn't report it or the status is old."""
+        with self.lock:
+            st, t = self.live.status, self.status_t
+        if not st or time.monotonic() - t > 2.0:
+            return None
+        trk = st.get("trk") or {}
+        p, tl = trk.get("pan_deg"), trk.get("tilt_deg")
+        ok = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (p, tl))
+        return (float(p), float(tl)) if ok else None
+
+    def _app_motor_test(self, ws, msg):
+        with self.lock:
+            replaying, link = self.player is not None, self.link
+            trk = (self.live.status or {}).get("trk") or {}
+        if replaying:
+            raise ValueError("replaying a recording: go back to live first")
+        if link is None or self.link_info["state"] != "connected":
+            raise ValueError("not connected to the Pi")
+        if trk.get("board") is False:
+            raise ValueError("no tracker board connected")
+        repeats = msg.get("repeats", 1)
+        if isinstance(repeats, float) and repeats.is_integer():
+            repeats = int(repeats)
+        self._stop_motor("Stopped: a new test started")
+
+        def on_progress(info):
+            with self.lock:
+                if self.motor is not test:
+                    return
+            self._broadcast({"app_ev": "motor", "motor": info})
+            if info["state"] in ("done", "stopped", "failed") and info["note"]:
+                lvl = "info" if info["state"] == "done" and not info["missed"] else "warn"
+                self._notice(None, f"Motor test: {info['note']}", lvl)
+
+        test = MotorTest(str(msg.get("pattern")), repeats, link.send, self._live_pos, on_progress)
+        with self.lock:
+            self.motor = test
+        test.start()
+
+    def _app_motor_stop(self, ws, msg):
+        """Stop the test and hold the box where it is now."""
+        self._stop_motor("Stopped")
+        with self.lock:
+            link = self.link
+        pos = self._live_pos()
+        if link is not None and pos is not None:
+            link.send({"cmd": "trk", "op": "manual", "pan": pos[0], "tilt": pos[1]})
+
+    def _stop_motor(self, note: str) -> None:
+        with self.lock:
+            test = self.motor
+        if test is not None and test.state == "running":
+            test.cancel(note)
+
     # --- helpers
 
     def _snapshot(self) -> dict:
@@ -343,6 +414,7 @@ class Backend:
                     "replay": self.player.info() if self.player else None,
                     "recording": self.recorder.info(),
                     "tiles": self.tile_job.info() if self.tile_job else None,
+                    "motor": self.motor.info() if self.motor else None,
                     **view.snapshot()}
 
     def _broadcast(self, obj: dict) -> None:
