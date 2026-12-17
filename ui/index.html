@@ -20,6 +20,7 @@
   <span class="spacer"></span>
   <label class="rec" title="Record every message from the Pi"><input type="checkbox" id="rec"> <span id="rec-text">REC</span></label>
   <button id="btn-sessions">Recordings</button>
+  <button id="btn-mission" title="Open an INAV .mission file and upload it to the plane">Mission</button>
   <button id="btn-offline">Offline map</button>
   <select id="map-src" title="Map source"><option value="esri">Satellite</option><option value="osm">OpenStreetMap</option></select>
 </header>
@@ -129,6 +130,15 @@
   <div class="scroll"><table><thead><tr><th>Started</th><th>Length</th><th>Size</th><th></th></tr></thead><tbody id="sess-rows"></tbody></table></div>
   <p id="sess-msg"></p>
   <div class="dlg-btns"><button id="sess-open">Open folder</button><button id="sess-close">Close</button></div>
+</dialog>
+<dialog id="dlg-mission">
+  <h2>Mission</h2>
+  <p>Open a <b>.mission</b> file saved by INAV Configurator or mwp. It shows on the map; then upload it to the plane.</p>
+  <p><input id="mis-file" type="file" accept=".mission,.xml"></p>
+  <p id="mis-info" class="muted">No mission open.</p>
+  <div id="mis-table" class="mis-table"></div>
+  <p class="note">The upload format hasn't been checked against the Pi's code yet: check the Events list for the Pi's answer, and check the mission in INAV Configurator or mwp before flying it.</p>
+  <div class="dlg-btns"><button id="mis-up" disabled>Upload to plane</button><button id="mis-clear" disabled>Clear</button><button id="mis-close">Close</button></div>
 </dialog>
 <dialog id="dlg-offline">
   <h2>Offline map</h2>

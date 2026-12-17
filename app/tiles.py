@@ -72,7 +72,7 @@ def validate_area(src: str, bbox, zmin: int, zmax: int, total: int | None = None
         return "OpenStreetMap doesn't allow downloading areas: use the satellite map"
     s, w, n, e = bbox
     if not (-90 <= s < n <= 90 and -180 <= w < e <= 180):
-        return "bad area"
+        return "the area is off the map: pan to where you fly and try again"
     if not (1 <= zmin <= zmax <= SOURCES[src]["max_zoom"]):
         return f"zoom must be 1–{SOURCES[src]['max_zoom']}, low to high"
     total = count_tiles(bbox, zmin, zmax) if total is None else total

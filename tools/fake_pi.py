@@ -307,6 +307,7 @@ class FakePi:
         self.host, self.port, self.period = host, port, 1.0 / rate
         self.sim = sim or Sim()
         self.received: list[dict] = []   # every JSON command from any client, in order
+        self.mission: list | None = None  # the last mis_up
         self.mute = False                # True: stop sending (tests the link's stale timeout)
         self.log = log or (lambda s: None)
         self._outboxes: set[queue.Queue] = set()
@@ -428,7 +429,13 @@ class FakePi:
                 return self.sim.trk_op(cmd)
         if name == "ping":
             return []  # the real Pi doesn't answer ping yet either
-        if name in ("set", "release", "cancel", "modes", "mis_up", "mis_down", "goto"):
+        if name == "mis_up":
+            wps = cmd.get("wps")
+            if not isinstance(wps, list) or not wps:
+                return [{"ev": "err", "text": "fake_pi: mis_up without waypoints"}]
+            self.mission = wps
+            return [{"ev": "ok", "text": f"fake_pi: mission stored, {len(wps)} waypoints"}]
+        if name in ("set", "release", "cancel", "modes", "mis_down", "goto"):
             return [{"ev": "err", "text": f"fake_pi: INAV command {name!r} is not simulated yet"}]
         return [{"ev": "err", "text": f"unknown command {name!r}"}]
 

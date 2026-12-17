@@ -23,7 +23,7 @@ def test_validate_area():
     assert "too many" in validate_area("esri", (47.0, 8.0, 47.5, 8.6), 10, 18)
     assert "zoom" in validate_area("esri", AREA, 18, 14)
     assert "zoom" in validate_area("esri", AREA, 14, 22)
-    assert validate_area("esri", (47.4, 8.5, 47.3, 8.6), 14, 15) == "bad area"
+    assert validate_area("esri", (47.4, 8.5, 47.3, 8.6), 14, 15).startswith("the area is off the map")
 
 
 class FakeFetch:

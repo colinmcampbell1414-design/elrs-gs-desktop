@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mission>
+  <version value="7.1.0"/>
+  <missionitem no="1" action="WAYPOINT" lat="47.3980000" lon="8.5470000" alt="50" parameter1="0" parameter2="0" parameter3="0" flag="0"/>
+  <missionitem no="2" action="WAYPOINT" lat="47.4000000" lon="8.5500000" alt="80" parameter1="0" parameter2="0" parameter3="0" flag="0"/>
+  <missionitem no="3" action="POSHOLD_TIME" lat="47.4010000" lon="8.5450000" alt="60" parameter1="10" parameter2="0" parameter3="0" flag="0"/>
+  <missionitem no="4" action="RTH" lat="0" lon="0" alt="0" parameter1="1" parameter2="0" parameter3="0" flag="165"/>
+</mission>

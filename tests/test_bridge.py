@@ -232,3 +232,28 @@ def test_motor_test_runs_and_stops(stack):
         assert any(m.get("op") == "manual" for m in pi.received[n:])
     finally:
         c.close()
+
+
+def test_mission_open_and_upload(stack):
+    pi, backend, bridge = stack
+    from pathlib import Path
+    text = (Path(__file__).parent / "data" / "sample.mission").read_text(encoding="utf-8")
+    c = Client(bridge.port, origin=f"http://127.0.0.1:{bridge.port}")
+    try:
+        c.until(is_status)
+        c.send({"app": "mission_upload"})
+        assert "open a .mission file first" in c.until(lambda m: m.get("ev") == "app")["text"]
+        c.send({"app": "mission_load", "name": "field.mission", "text": text})
+        m = c.until(lambda m: m.get("app_ev") == "mission")["mission"]
+        assert m["name"] == "field.mission" and m["summary"]["count"] == 4
+        c.send({"app": "mission_upload"})
+        assert "4 waypoints sent" in c.until(lambda m: m.get("ev") == "app")["text"]
+        assert "mission stored, 4 waypoints" in c.until(lambda m: m.get("ev") == "ok")["text"]
+        assert pi.mission == m["wps"]
+        c2 = Client(bridge.port, origin=f"http://127.0.0.1:{bridge.port}")
+        assert c2.until(lambda m: m.get("app_ev") == "snapshot")["mission"]["name"] == "field.mission"
+        c2.close()
+        c.send({"app": "mission_clear"})
+        assert c.until(lambda m: m.get("app_ev") == "mission")["mission"] is None
+    finally:
+        c.close()

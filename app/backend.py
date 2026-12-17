@@ -16,6 +16,7 @@ from collections import deque
 from pathlib import Path
 
 from app import export
+from app import mission as mission_mod
 from app import settings as settings_mod
 from app.motortest import MotorTest
 from app.link import Link, bluetooth_com_ports, paired_devices, parse_target
@@ -30,6 +31,18 @@ SETTABLE = {
     "recording": lambda v: isinstance(v, bool),
     "units": lambda v: v == "metric",
 }
+
+
+def normalize_bbox(bbox):
+    """Longitudes from a map showing copies of the world (past ±180) back to -180..180;
+    latitudes to the tile map's ±85."""
+    s, w, n, e = bbox
+    if e - w >= 360:
+        w, e = -180.0, 180.0
+    else:
+        k = ((w + 180.0) // 360.0) * 360.0
+        w, e = w - k, min(180.0, e - k)
+    return [max(-85.0, s), w, min(85.0, n), e]
 
 
 class View:
@@ -89,6 +102,7 @@ class Backend:
         self.lock = threading.RLock()
         self._gen = 0
         self.motor: MotorTest | None = None
+        self.mission: dict | None = None   # the opened .mission file
         self.status_t = 0.0      # when the last live status came in (monotonic)
 
     # --- life cycle
@@ -325,6 +339,7 @@ class Backend:
         bbox = [float(v) for v in msg["bbox"]]
         if len(bbox) != 4:
             raise ValueError("bbox is [south, west, north, east]")
+        bbox = normalize_bbox(bbox)
         return src, bbox, int(msg["zmin"]), int(msg["zmax"])
 
     def _app_tiles_estimate(self, ws, msg):
@@ -347,6 +362,34 @@ class Backend:
     def _app_tiles_cancel(self, ws, msg):
         if self.tile_job:
             self.tile_job.cancel()
+
+    # --- INAV missions
+
+    def _app_mission_load(self, ws, msg):
+        text, name = msg.get("text"), str(msg.get("name") or "mission")[:120]
+        if not isinstance(text, str):
+            raise ValueError("no file")
+        wps = mission_mod.parse(text)
+        with self.lock:
+            self.mission = {"name": name, "wps": wps, "summary": mission_mod.summary(wps)}
+        self._broadcast({"app_ev": "mission", "mission": self.mission})
+
+    def _app_mission_clear(self, ws, msg):
+        with self.lock:
+            self.mission = None
+        self._broadcast({"app_ev": "mission", "mission": None})
+
+    def _app_mission_upload(self, ws, msg):
+        with self.lock:
+            m, link, replaying = self.mission, self.link, self.player is not None
+        if m is None:
+            raise ValueError("open a .mission file first")
+        if replaying:
+            raise ValueError("replaying a recording: go back to live first")
+        if link is None or self.link_info["state"] != "connected":
+            raise ValueError("not connected to the Pi")
+        if link.send(mission_mod.command(m["wps"])):
+            self._notice(None, f"Mission {m['name']}: {len(m['wps'])} waypoints sent to the Pi")
 
     # --- stepper bench test
 
@@ -415,6 +458,7 @@ class Backend:
                     "recording": self.recorder.info(),
                     "tiles": self.tile_job.info() if self.tile_job else None,
                     "motor": self.motor.info() if self.motor else None,
+                    "mission": self.mission,
                     **view.snapshot()}
 
     def _broadcast(self, obj: dict) -> None:

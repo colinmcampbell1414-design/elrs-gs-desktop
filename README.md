@@ -13,6 +13,7 @@ Windows ground-station app for the ELRS-GS Pi (tracker edition v3.3-aat), over B
 | M4 tracker panel | Done: NORTH, NORTH from plane, SET HOME, direction test, AUTO, MANUAL, jog (buttons + arrow keys), plate, compass, tilt gauge, right-click "Tracker is here" |
 | Motor (stepper) test | Done: go to pan/tilt, Park 0/0, jog 0.5°–90°, patterns (pan/tilt sweeps, repeatability, 1° steps) ×1–20 with per-move arrival times, STOP (button or Esc) holds where it is |
 | M5 record / replay / export | Done: recording on by default, replay 1–10× with seek, KML / GPX / CSV |
+| INAV mission upload | Done: "Mission" opens an INAV Configurator / mwp `.mission` file, shows it on the map, uploads it with `mis_up`. **Message format unconfirmed** (see below) |
 | M6 offline map | Done: tiles cached as you browse; "Offline map" downloads the satellite area on screen (≤ 3000 tiles) |
 | M7 packaging | Done: `dist\ELRS-GS\ELRS-GS.exe` builds and runs. Field checklist not run |
 
@@ -34,7 +35,8 @@ Windows ground-station app for the ELRS-GS Pi (tracker edition v3.3-aat), over B
 `trk_hello` event shapes, telemetry field names (`link.rssi1`, `gps.sats`, ...), the units of `gps.spd`
 (the UI assumes m/s), whether `gps.alt` is MSL (KML uses it as absolute altitude), the `trk` fields
 (`tilt`, `side`; `pan_deg` / `tilt_deg` exist only in fake_pi, and the motor test uses them to time moves),
-whether `manual` takes absolute `pan` (0–360 from the box's front) and `tilt` (0–90) and moves there
+the `mis_up` message (the app sends `{"cmd":"mis_up","wps":[{no, action, lat, lon, alt, p1, p2, p3, flag}]}`,
+alt in metres, as in the .mission file; check against gcs.html), whether `manual` takes absolute `pan` (0–360 from the box's front) and `tilt` (0–90) and moves there
 at once (the motor test and Go/Park send it), the pan range/wrap of the real box, and what `set_home` does without `alt`
 (the map's right-click sends lat/lon only).
 
@@ -43,7 +45,7 @@ at once (the motor test and Go/Park send it), the pan range/wrap of the real box
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 76 tests
+.\.venv\Scripts\python -m pytest                                  # 87 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it

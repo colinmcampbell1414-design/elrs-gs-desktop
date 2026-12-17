@@ -68,6 +68,7 @@ function handleApp(m) {
     case "tiles_estimate": return showEstimate(m);
     case "tiles": return showTiles(m);
     case "motor": return showMotor(m.motor);
+    case "mission": return showMission(m.mission);
   }
 }
 
@@ -85,6 +86,7 @@ function applySnapshot(m) {
   setRec(m.recording);
   if (m.tiles) showTiles(m.tiles);
   showMotor(m.motor);
+  showMission(m.mission);
   const src = S.settings.map_source || "esri";
   if ($("map-src").value !== src || !tiles) { $("map-src").value = src; setTiles(src); }
   if (!$("target").value) $("target").value = (m.link && m.link.target) || S.settings.target || "auto";
@@ -144,7 +146,7 @@ $("rec").onchange = () => send({ app: "settings", set: { recording: $("rec").che
 $("map-src").onchange = () => { setTiles($("map-src").value); send({ app: "settings", set: { map_source: $("map-src").value } }); };
 
 // ---------- map
-const map = L.map("map", { zoomControl: true, fadeAnimation: false }).setView([47.398, 8.547], 15);
+const map = L.map("map", { zoomControl: true, fadeAnimation: false, worldCopyJump: true }).setView([47.398, 8.547], 15);
 let tiles = null, planeMk = null, homeMk = null, centered = false;
 function setTiles(src) {
   if (tiles) tiles.remove();
@@ -351,6 +353,7 @@ function updateButtons() {
   $("mt-stop").disabled = !!baseReason();
   $("plate").disabled = !!r.plate;
   $("trk-reason").textContent = baseReason() || "";
+  if (typeof updateMissionButtons === "function" && $("mis-up")) updateMissionButtons();
 }
 for (const b of document.querySelectorAll("[data-op]")) {
   b.onclick = () => {
@@ -473,10 +476,57 @@ function showExported(m) {
   $("sess-open-file").onclick = () => send({ app: "open", what: "file", file: m.name });
 }
 
+// ---------- INAV mission
+const misLayer = L.layerGroup().addTo(map);
+S.mission = null;
+$("btn-mission").onclick = () => { updateMissionButtons(); $("dlg-mission").showModal(); };
+$("mis-close").onclick = () => $("dlg-mission").close();
+$("mis-file").onchange = () => {
+  const f = $("mis-file").files[0];
+  if (!f) return;
+  if (f.size > 1e6) { setText("mis-info", "That file is too big for a mission."); return; }
+  f.text().then((text) => send({ app: "mission_load", name: f.name, text }));
+  $("mis-file").value = "";
+};
+$("mis-clear").onclick = () => send({ app: "mission_clear" });
+$("mis-up").onclick = () => {
+  const m = S.mission;
+  if (m && confirm(`Upload ${m.name} (${m.wps.length} waypoints) to the plane? It replaces the mission on the flight controller.`))
+    send({ app: "mission_upload" });
+};
+function updateMissionButtons() {
+  const why = !S.mission ? "Open a .mission file first" : baseReason();
+  $("mis-up").disabled = !!why;
+  $("mis-up").title = why || "Send this mission to the flight controller";
+  $("mis-clear").disabled = !S.mission;
+}
+function showMission(m) {
+  S.mission = m || null;
+  misLayer.clearLayers();
+  updateMissionButtons();
+  if (!m) { setText("mis-info", "No mission open."); $("mis-table").innerHTML = ""; return; }
+  const s = m.summary;
+  setText("mis-info", `${m.name}: ${s.count} waypoints, ${fmtDist(s.dist)} of legs, up to ${s.max_alt.toFixed(0)} m${s.rth ? ", ends with RTH" : ""}.`);
+  const pts = m.wps.filter((w) => !["RTH", "JUMP", "SET_HEAD"].includes(w.action));
+  $("mis-table").innerHTML = "<table><tr><th>#</th><th>Action</th><th>Lat</th><th>Lon</th><th>Alt</th><th>P1</th><th>P2</th><th>P3</th></tr>" +
+    m.wps.map((w) => `<tr><td>${w.no}</td><td>${esc(w.action)}</td><td>${w.lat.toFixed(6)}</td><td>${w.lon.toFixed(6)}</td><td>${w.alt.toFixed(0)} m</td><td>${w.p1}</td><td>${w.p2}</td><td>${w.p3}</td></tr>`).join("") + "</table>";
+  if (!pts.length) return;
+  L.polyline(pts.map((w) => [w.lat, w.lon]), { color: "#00bcd4", weight: 2.5, dashArray: "6 5" }).addTo(misLayer);
+  for (const w of pts)
+    L.marker([w.lat, w.lon], { icon: L.divIcon({ className: "wp-num", html: String(w.no) }) })
+      .bindTooltip(`${w.no} ${w.action} · ${w.alt.toFixed(0)} m`).addTo(misLayer);
+  const key = m.name + ":" + m.wps.length;
+  if (S.misFit !== key) { S.misFit = key; map.fitBounds(L.latLngBounds(pts.map((w) => [w.lat, w.lon])).pad(0.2)); }
+}
+
 // ---------- offline map dialog
 function currentArea() {
+  // the map can show copies of the world (longitude past ±180): bring the area back to -180..180
   const b = map.getBounds();
-  return [b.getSouth(), Math.max(-180, b.getWest()), b.getNorth(), Math.min(180, b.getEast())];
+  let w = b.getWest(), e = b.getEast();
+  if (e - w >= 360) { w = -180; e = 180; }
+  else { const k = Math.floor((w + 180) / 360) * 360; w -= k; e = Math.min(180, e - k); }
+  return [Math.max(-85, b.getSouth()), w, Math.min(85, b.getNorth()), e];
 }
 $("btn-offline").onclick = () => {
   const z = Math.max(1, Math.min(18, map.getZoom()));
