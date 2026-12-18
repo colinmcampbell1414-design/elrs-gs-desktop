@@ -108,3 +108,21 @@ def test_status_is_about_1_kb():
     clock.t = 60
     size = len(json.dumps(sim.status(), separators=(",", ":")))
     assert 600 < size < 2048
+
+
+def test_sim_gps_spoof_drives_auto_and_expires():
+    sim, clock = make(gps_delay=1e9, takeoff=1e9)       # the real plane never gets a fix
+    sim.trk_op({"op": "set_home", "lat": FIELD[0], "lon": FIELD[1], "alt": FIELD_ALT})
+    sim.trk_op({"op": "north"})
+    sim.trk_op({"op": "auto"})
+    lat, lon = geo.offset(FIELD[0], FIELD[1], 300.0, 300.0)   # 424 m north-east
+    assert "GPS spoof on" in texts(sim.trk_op({"op": "sim_gps", "lat": lat, "lon": lon, "alt": FIELD_ALT + 100}))
+    clock.t = 1.0
+    st = sim.status()["trk"]
+    assert st["sim"] and st["why"].startswith("Tracking:") and abs(st["az"] - 45) < 1 and abs(st["front_az"] - 45) < 1
+    clock.t = 3.5                                        # no update for 2.5 s: the spoof is gone
+    st = sim.status()["trk"]
+    assert not st["sim"] and st["az"] is None
+    assert sim.trk_op({"op": "sim_gps", "lat": 95, "lon": 0, "alt": 0})[0]["level"] == "error"
+    sim.trk_op({"op": "sim_gps", "off": True})
+    assert sim.sim_gps is None and sim.trk_op({"op": "sim_gps", "off": True}) == []

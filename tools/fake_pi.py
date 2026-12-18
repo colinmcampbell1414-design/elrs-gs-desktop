@@ -74,6 +74,9 @@ def _loop_length(pts) -> float:
     return sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
 
 
+SIM_GPS_TTL = 2.0
+
+
 def _angle_diff(a: float, b: float) -> float:
     """a - b in -180..180."""
     return (a - b + 180.0) % 360.0 - 180.0
@@ -120,6 +123,7 @@ class Sim:
         self.pan_rate = pan_rate    # degrees/second; None moves at once, 0 is a stalled motor
         self.tilt_rate = tilt_rate
         self._slew_at = 0.0
+        self.sim_gps: dict | None = None   # spoofed plane GPS from the app's test plane (expires)
         self.test_until = 0.0
 
     def now(self) -> float:
@@ -144,7 +148,10 @@ class Sim:
         return t >= self.gps_delay
 
     def plane_fix(self, t: float) -> dict | None:
-        """Plane lat/lon/alt (MSL) if the GPS has a fix, else None."""
+        """Plane lat/lon/alt (MSL) if the GPS has a fix, else None. A fresh sim_gps spoof wins."""
+        s = self.sim_gps
+        if s and t - s["t"] <= SIM_GPS_TTL:
+            return {"lat": s["lat"], "lon": s["lon"], "alt": s["alt"]}
         if not self.fix(t):
             return None
         p = self.plane(t)
@@ -214,6 +221,17 @@ class Sim:
                     return [_ev(f"Unknown plate {p!r}: use {', '.join(PLATES)}", "error")]
                 self.plate = p
                 return [_ev(f"Plate: {p}")]
+            if op == "sim_gps":
+                # test plane: replaces the plane's GPS for the tracker only; expires SIM_GPS_TTL s after the last one
+                if cmd.get("off"):
+                    was, self.sim_gps = self.sim_gps, None
+                    return [_ev("GPS spoof off: tracking the real plane GPS")] if was else []
+                lat, lon, alt = _num(cmd.get("lat"), "lat"), _num(cmd.get("lon"), "lon"), _num(cmd.get("alt"), "alt")
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError("lat/lon out of range")
+                first = self.sim_gps is None or t - self.sim_gps["t"] > SIM_GPS_TTL
+                self.sim_gps = {"lat": lat, "lon": lon, "alt": alt, "t": t}
+                return [_ev("GPS spoof on: the tracker follows the test plane (expires 2 s after the app stops)", "warn")] if first else []
             if op == "hello":
                 return [self.trk_hello()]
         except ValueError as e:
@@ -266,7 +284,8 @@ class Sim:
                 # like the real Pi: front_az is where the box points now (compass), once NORTH is set
                 "front_az": rnd((self.front_az + self.pan) % 360.0) if self.north and self.front_az is not None else None,
                 "pan_deg": round(self.pan, 1), "tilt_deg": round(self.tilt, 1),
-                "az": rnd(az), "el": rnd(el), "dist": rnd(dist, 0)}
+                "az": rnd(az), "el": rnd(el), "dist": rnd(dist, 0),
+                "sim": bool(self.sim_gps and t - self.sim_gps["t"] <= SIM_GPS_TTL)}
 
     # status
 

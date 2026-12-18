@@ -74,6 +74,13 @@ function handleApp(m) {
 }
 
 function handleEvent(m) {
+  if (typeof m.text === "string" && /sim_gps/.test(m.text)) {
+    if (/^command: /.test(m.text)) return;      // the Pi echoes each spoof command: don't flood the log
+    if (/unknown|not supported|bad op|invalid/i.test(m.text) || m.level === "error") {
+      tpStopAim("the Pi doesn't support GPS spoofing yet");
+      TP.unsupported = true;
+    }
+  }
   if (m.ev === "hello") { if (m.ver) { $("ver").textContent = `Pi ${m.ver}`; setSim(m.ver); } return; }
   if (m.ev === "trk_hello") { fillPlates(m.plates); return; }
   if (m.ev === "modes") { $("inav-note").hidden = false; return; }
@@ -357,6 +364,7 @@ function tpPlace(ll) {
   tpUpdate();
 }
 function tpRemove() {
+  tpSpoofOff();
   $("tp-aim").checked = false; $("tp-orbit").checked = false;
   if (TP.mk) TP.mk.remove();
   if (TP.ring) TP.ring.remove();
@@ -391,7 +399,20 @@ function tpUpdate() {
   const a = tpAngles(), info = $("tp-info");
   let text = a ? `${fmtLen(a.dist)} from HOME at ${a.az.toFixed(0)}°, ${a.el.toFixed(1)}° up` : "Set HOME (right-click → Tracker is here) to get bearing and elevation";
   let warn = !a;
-  if ($("tp-aim").checked) {
+  if ($("tp-aim").checked && $("tp-how").value === "spoof") {
+    const t = S.trk || {}, why = reasons().motor || (!t.home ? "Set HOME first" : !t.north ? "Set NORTH first" : null);
+    if (why) { text += ` · not spoofing: ${why}`; warn = true; }
+    else {
+      if (now - TP.aimT >= 250) {   // 4 a second; the Pi drops the spoof 2 s after the last one
+        const h = t.home, alt = (isNum(h.alt) ? h.alt : 0) + (+$("tp-h").value || 0);
+        send({ cmd: "trk", op: "sim_gps", lat: +TP.ll.lat.toFixed(7), lon: +TP.ll.lng.toFixed(7), alt: +alt.toFixed(1) });
+        TP.aimT = now;
+        if (!TP.spoofSince) TP.spoofSince = now;
+      }
+      if (t.mode !== "auto" && now - TP.spoofSince > 1500) { text += " · spoofing: press AUTO so the Pi tracks it"; warn = true; }
+      else text += ` · spoofing GPS: the Pi's AUTO is tracking it${isNum(t.front_az) ? `, box at ${t.front_az.toFixed(0)}°` : ""}`;
+    }
+  } else if ($("tp-aim").checked) {
     const t = S.trk || {}, why = reasons().motor || (!t.home ? "Set HOME first" : !(t.north && isNum(t.front_az)) ? "Set NORTH first" : null);
     if (why) { text += ` · not aiming: ${why}`; warn = true; }
     else {
@@ -405,6 +426,7 @@ function tpUpdate() {
       text += ` · aiming: pan ${pan.toFixed(0)}°, tilt ${tilt.toFixed(0)}°`;
     }
   }
+  if (TP.unsupported && $("tp-how").value === "spoof") { text += " · this Pi doesn't support GPS spoofing yet (needs the sim_gps op in tracker.py)"; warn = true; }
   info.textContent = text;
   info.classList.toggle("warn", warn);
 }
@@ -418,11 +440,16 @@ function tpCenterFor(ll) {
   return L.latLng(la, lo);
 }
 $("tp-orbit").onchange = () => { if (TP.ll) { TP.ang = 0; TP.center = tpCenterFor(TP.ll); } TP.aimAt = null; };
-$("tp-aim").onchange = () => { TP.aimAt = null; TP.aimSince = performance.now(); tpUpdate(); };
+$("tp-aim").onchange = () => { TP.aimAt = null; TP.aimSince = performance.now(); if (!$("tp-aim").checked) tpSpoofOff(); tpUpdate(); };
+$("tp-how").onchange = () => { TP.aimAt = null; TP.aimSince = performance.now(); if ($("tp-how").value !== "spoof") tpSpoofOff(); };
 // aiming must never fight AUTO or the user's own commands
+function tpSpoofOff() {
+  if (TP.spoofSince) { send({ cmd: "trk", op: "sim_gps", off: true }); TP.spoofSince = 0; }
+}
 function tpStopAim(why) {
   if (!$("tp-aim").checked) return;
   $("tp-aim").checked = false;
+  tpSpoofOff();
   logEvent({ ev: "app", text: `Test plane: stopped aiming the tracker (${why})`, level: "info" });
 }
 $("ms-undo").onclick = () => { MS.pts.pop(); if (!MS.pts.length) msClear(); else msDraw(); };
@@ -474,7 +501,7 @@ function updateFlight(st) {
 function chip(id, cls, text) { const el = $(id); el.className = "chip " + cls; el.textContent = text; }
 function updateTracker(t) {
   // the Pi left MANUAL by itself (or someone pressed AUTO elsewhere): stop aiming the test plane
-  if (t.mode && t.mode !== "manual" && S.trk && S.trk.mode === "manual" && typeof TP !== "undefined" && TP.aimSince && performance.now() - TP.aimSince > 1500)
+  if (t.mode && t.mode !== "manual" && S.trk && S.trk.mode === "manual" && typeof TP !== "undefined" && TP.aimSince && performance.now() - TP.aimSince > 1500 && $("tp-how").value === "manual")
     tpStopAim(`tracker went to ${t.mode.toUpperCase()}`);
   const hk = t.home ? `${t.home.lat},${t.home.lon}` : "";
   const homeMoved = hk !== S.homeKey;
@@ -556,7 +583,7 @@ function updateButtons() {
 for (const b of document.querySelectorAll("[data-op]")) {
   b.onclick = () => {
     const op = b.dataset.op, c = { cmd: "trk", op };
-    tpStopAim(`${op.toUpperCase()} pressed`);
+    if (!(op === "auto" && $("tp-how").value === "spoof")) tpStopAim(`${op.toUpperCase()} pressed`);
     if (op === "manual") { c.pan = isNum(S.trk.pan_deg) ? S.trk.pan_deg : 0; c.tilt = isNum(S.trk.tilt_deg) ? S.trk.tilt_deg : 0; }
     send(c);
   };

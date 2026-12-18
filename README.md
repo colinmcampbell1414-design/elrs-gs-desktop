@@ -40,12 +40,29 @@ alt in metres, as in the .mission file; check against gcs.html), whether `manual
 at once (the motor test and Go/Park send it), the pan range/wrap of the real box, and what `set_home` does without `alt`
 (the map's right-click sends lat/lon only).
 
+## Pi side: GPS spoof for the test plane (`sim_gps`)
+
+The test plane's "Spoof plane GPS" mode runs the Pi's own AUTO tracking on a fake position, so the
+test goes through the same code as a real flight. The Pi needs one new tracker op (fake_pi has it):
+
+- `{"cmd":"trk","op":"sim_gps","lat":..,"lon":..,"alt":..}` (alt in metres MSL, the same frame as
+  HOME's alt), sent 4 times a second: use it **in place of the plane's GPS for the tracker only**
+  (not for telemetry, logs or mwp).
+- Expire it **2 s** after the last one, so a crashed or closed app can never keep steering the box,
+  and the real GPS takes over again by itself.
+- `{"cmd":"trk","op":"sim_gps","off":true}`: drop it at once.
+- Put `"sim": true` in `trk` while a spoof is active, and announce on/off with a `trk` event.
+- Don't echo each `sim_gps` command as a "command: app ..." event (the app hides them anyway).
+
+Until the Pi has it, the app shows "this Pi doesn't support GPS spoofing yet" if the Pi answers
+with an unknown-op error. "Aim with MANUAL" works today but bypasses the Pi's AUTO code.
+
 ## Run from source
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 87 tests
+.\.venv\Scripts\python -m pytest                                  # 92 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it
