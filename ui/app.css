@@ -17,6 +17,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 #bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
 #bar .spacer { flex: 1; }
 #target { width: 210px; }
+#port { max-width: 280px; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--bad); flex: none; }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
 .conn-text { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

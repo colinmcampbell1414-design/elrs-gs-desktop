@@ -90,7 +90,7 @@ function applySnapshot(m) {
   showMission(m.mission);
   const src = S.settings.map_source || "esri";
   if ($("map-src").value !== src || !tiles) { $("map-src").value = src; setTiles(src); }
-  if (!$("target").value) $("target").value = (m.link && m.link.target) || S.settings.target || "auto";
+  if (!S.portsSet) { S.portsSet = true; showTarget((m.link && m.link.target) || S.settings.target || "auto"); send({ app: "devices" }); }
   $("events").innerHTML = "";
   $("inav-note").hidden = true;
   for (const e of m.events || []) logEvent(e);
@@ -133,16 +133,48 @@ setInterval(() => {
   } else el.textContent = "";
 }, 300);
 
-$("btn-connect").onclick = () => send({ app: "connect", target: $("target").value.trim() || "auto" });
-$("target").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-connect").click(); });
-$("target").addEventListener("focus", () => send({ app: "devices" }));
-function fillTargets(m) {
-  const opts = [["auto", "the paired device named ELRS-GS"]];
-  for (const d of m.paired || []) opts.push([d.addr, `${d.name || "unnamed"} (Bluetooth socket)`]);
-  for (const p of m.ports || []) if (p.dir === "outgoing") opts.push([p.port, `COM port for ${p.addr}`]);
-  opts.push(["tcp://127.0.0.1:5761", "tools/fake_pi.py"]);
-  $("targets").innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+// connection picker, like mwp's: port (Bluetooth or any COM port), baud, protocol
+const isCom = (v) => /^(com\d+|\/dev\/)/i.test(v);
+function buildTarget() {
+  let base = $("port").value === "custom" ? ($("target").value.trim() || "auto") : $("port").value;
+  base = base.replace(/#crsf$/i, "");
+  if (isCom(base) && !base.includes("@")) base += "@" + $("baud").value;
+  return base + ($("proto").value === "crsf" ? "#crsf" : "");
 }
+function updatePicker() {
+  const v = $("port").value;
+  $("target").hidden = v !== "custom";
+  $("baud").disabled = !(isCom(v) || (v === "custom" && isCom($("target").value)));
+}
+function ensureOption(value, label) {
+  if (![...$("port").options].some((o) => o.value === value)) $("port").add(new Option(label || value, value), $("port").options.length - 1);
+}
+function showTarget(t) {
+  const crsf = /#crsf$/i.test(t);
+  let base = t.replace(/#crsf$/i, "");
+  const m = base.match(/^(.*)@(\d+)$/);
+  if (m && isCom(m[1])) { base = m[1]; $("baud").value = m[2]; if ($("baud").value !== m[2]) $("baud").add(new Option(m[2])), $("baud").value = m[2]; }
+  $("proto").value = crsf ? "crsf" : "json";
+  if (!$("port").querySelector('option[value="custom"]')) $("port").add(new Option("Other…", "custom"));
+  if (base === "auto" || isCom(base) || /^bt:|^[0-9a-f]{2}[:-]/i.test(base)) { ensureOption(base); $("port").value = base; }
+  else { $("port").value = "custom"; $("target").value = base; }
+  updatePicker();
+}
+function fillTargets(m) {
+  const keep = $("port").value, opts = [["auto", "Auto: Bluetooth ELRS-GS"]];
+  for (const d of (m.paired || []).filter((d) => /elrs/i.test(d.name || ""))) opts.push([d.addr, `Bluetooth: ${d.name || "unnamed"} (${d.addr})`]);
+  for (const p of m.com || []) opts.push([p.port, `${p.port}: ${p.desc}`]);
+  opts.push(["tcp://127.0.0.1:5761", "Test Pi (fake_pi)"], ["custom", "Other…"]);
+  $("port").innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  if ([...$("port").options].some((o) => o.value === keep)) $("port").value = keep;
+  else if (keep) { ensureOption(keep); $("port").value = keep; }
+  updatePicker();
+}
+$("port").onchange = updatePicker;
+$("target").oninput = updatePicker;
+$("btn-ports").onclick = () => send({ app: "devices" });
+$("btn-connect").onclick = () => send({ app: "connect", target: buildTarget() });
+$("target").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-connect").click(); });
 $("rec").onchange = () => send({ app: "settings", set: { recording: $("rec").checked } });
 $("map-src").onchange = () => { setTiles($("map-src").value); send({ app: "settings", set: { map_source: $("map-src").value } }); };
 

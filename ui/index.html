@@ -12,9 +12,15 @@
 <header id="bar">
   <span id="conn-dot" class="dot bad"></span>
   <span id="conn-text" class="conn-text">Starting…</span>
-  <input id="target" list="targets" spellcheck="false" placeholder="auto"
-         title="auto, a Bluetooth address, COMn or tcp://host:port">
-  <datalist id="targets"></datalist>
+  <select id="port" title="Where the Pi is: Bluetooth, or a COM port (as in mwp)"><option value="auto">Auto: Bluetooth ELRS-GS</option></select>
+  <button id="btn-ports" title="Look for ports again">↻</button>
+  <select id="baud" title="Baud rate (COM ports only)">
+    <option>115200</option><option>420000</option><option>400000</option><option>921600</option><option>460800</option><option>230400</option><option>57600</option><option>38400</option><option>9600</option>
+  </select>
+  <select id="proto" title="ELRS-GS: the Pi's JSON (tracker, commands). Raw CRSF: plane telemetry only, read the way mwp does">
+    <option value="json">ELRS-GS</option><option value="crsf">Raw CRSF (like mwp)</option>
+  </select>
+  <input id="target" spellcheck="false" placeholder="auto" hidden title="auto, a Bluetooth address, COMn[@baud] or tcp://host:port, optionally ending #crsf">
   <button id="btn-connect">Connect</button>
   <span id="age" class="muted"></span>
   <span id="ver" class="muted"></span>

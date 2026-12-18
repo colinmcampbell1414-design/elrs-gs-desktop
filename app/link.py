@@ -120,6 +120,8 @@ def _norm_mac(s: str) -> str:
 def parse_target(target: str | None) -> tuple[str, object]:
     """'auto' | MAC | bt://MAC | bt://NAME | COMn | /dev/... | tcp://host:port -> (kind, arg)."""
     t = (target or "auto").strip()
+    if t.lower().endswith("#crsf"):
+        t = t[:-5].strip() or "auto"
     low = t.lower()
     if low == "auto":
         return "auto", DEVICE_NAME
@@ -137,11 +139,29 @@ def parse_target(target: str | None) -> tuple[str, object]:
         raise ValueError(f"bad target {target!r}")
     if _MAC.match(t):
         return "bt", (_norm_mac(t), RFCOMM_CHANNEL)
-    if re.fullmatch(r"(?i)com\d+", t):
-        return "serial", t.upper()
-    if t.startswith("/dev/"):
-        return "serial", t
-    raise ValueError(f"bad target {target!r}: use auto, a Bluetooth address, COMn or tcp://host:port")
+    m = re.fullmatch(r"(?i)(com\d+|/dev/\S+?)(?:@(\d{4,7}))?", t)
+    if m:
+        port = m.group(1).upper() if m.group(1).lower().startswith("com") else m.group(1)
+        return "serial", port + (f"@{m.group(2)}" if m.group(2) else "")
+    raise ValueError(f"bad target {target!r}: use auto, a Bluetooth address, COMn[@baud] or tcp://host:port")
+
+
+def is_crsf(target: str | None) -> bool:
+    """'...#crsf': read raw CRSF telemetry like mwp (no hello, no Pi commands)."""
+    return (target or "").strip().lower().endswith("#crsf")
+
+
+def all_com_ports() -> list[dict]:
+    """Every serial port, as mwp lists them."""
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        return []
+    out = []
+    for p in sorted(list_ports.comports(), key=lambda p: (len(p.device), p.device)):
+        hw = (p.hwid or "").upper()
+        out.append({"port": p.device, "desc": p.description or "", "bt": "BTHENUM" in hw})
+    return out
 
 
 def describe_target(kind: str, arg) -> str:
@@ -279,7 +299,8 @@ def open_transport(kind: str, arg, timeout: float = 10.0):
         return _SocketTransport(s)
     if kind == "serial":
         import serial  # pyserial
-        return _SerialTransport(serial.Serial(arg, 115200, timeout=POLL_S, write_timeout=2))
+        port, _, baud = str(arg).partition("@")
+        return _SerialTransport(serial.Serial(port, int(baud or 115200), timeout=POLL_S, write_timeout=2))
     raise ValueError(f"unknown transport {kind!r}")
 
 
@@ -341,6 +362,9 @@ class Link:
     def send(self, cmd: dict) -> bool:
         """Queue a command for the Pi. While disconnected it is dropped with a notice,
         never kept to be sent late: a jog or NORTH from a minute ago must not run."""
+        if is_crsf(self.target):
+            self._notice("Raw CRSF mode (like mwp) is telemetry only: connect in ELRS-GS mode for tracker and plane commands", "warn")
+            return False
         data = encode(cmd)
         with self._lock:
             ok = self.connected
@@ -374,6 +398,8 @@ class Link:
         self._set_state("stopped", "")
 
     def _session_loop(self, t, desc: str) -> None:
+        if is_crsf(self.target):
+            return self._crsf_loop(t, desc + " · raw CRSF")
         framer = LineFramer()
         t.write(encode(HELLO))
         started = last = time.monotonic()
@@ -404,6 +430,44 @@ class Link:
                 raise ConnectionError(f"no data for {now - last:.1f} s")
             if not got_json and now - started > self.hello_timeout_s:
                 raise ConnectionError("no answer to hello (is this the ELRS-GS Pi?)")
+
+    def _crsf_loop(self, t, desc: str) -> None:
+        """mwp-style: no hello, decode CRSF telemetry, hand on a status 4 times a second."""
+        from app.crsf import Parser, Telemetry
+        parser, tele = Parser(), Telemetry()
+        started = last = next_status = time.monotonic()
+        up = False
+        while not self._stop.is_set():
+            while not self._q.empty():          # no Pi commands on a raw CRSF port
+                try:
+                    self._q.get_nowait()
+                    self.stats["tx_dropped"] += 1
+                except queue.Empty:
+                    break
+            data = t.read()
+            now = time.monotonic()
+            frames = parser.feed(data) if data else []
+            for ftype, payload in frames:
+                tele.update(ftype, payload)
+            if frames:
+                last = now
+                if not up:
+                    up = True
+                    with self._lock:
+                        self.connected = True
+                    self._up.set()
+                    self.stats["connects"] += 1
+                    self.backoff.reset()
+                    self._set_state("connected", desc)
+            if up and now >= next_status:
+                next_status = now + 0.25
+                self.stats["lines"] += 1
+                self.last_rx = time.time()
+                self._deliver({**tele.status(), "crc_bad": parser.bad})
+            if up and now - last > self.stale_s:
+                raise ConnectionError(f"no CRSF frames for {now - last:.1f} s")
+            if not up and now - started > self.hello_timeout_s:
+                raise ConnectionError("no CRSF frames: wrong port or baud rate?")
 
     def _flush(self, t) -> None:
         while True:

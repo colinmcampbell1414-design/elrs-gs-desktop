@@ -19,7 +19,7 @@ from app import export
 from app import mission as mission_mod
 from app import settings as settings_mod
 from app.motortest import MotorTest
-from app.link import Link, bluetooth_com_ports, paired_devices, parse_target
+from app.link import Link, all_com_ports, bluetooth_com_ports, paired_devices, parse_target
 from app.recorder import Player, Recorder, list_sessions, load_session
 from app.tiles import SOURCES, TileCache, TileJob, count_tiles, validate_area
 from app.ws import Closed
@@ -236,7 +236,8 @@ class Backend:
     def _app_devices(self, ws, msg):
         self._reply(ws, {"app_ev": "devices",
                          "paired": [{"addr": a, "name": n} for a, n in paired_devices()],
-                         "ports": [{"port": p, "addr": a, "dir": d} for p, a, d in bluetooth_com_ports()]})
+                         "ports": [{"port": p, "addr": a, "dir": d} for p, a, d in bluetooth_com_ports()],
+                         "com": all_com_ports()})
 
     def _app_settings(self, ws, msg):
         changes = msg.get("set") or {}
