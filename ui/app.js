@@ -259,6 +259,7 @@ map.on("contextmenu", (e) => {
   $("ctx-home").disabled = !!reason;
   $("ctx-home").title = reason || "Sends set_home with this spot";
   $("ctx-measure-clear").hidden = !MS.pts.length;
+  $("ctx-testplane").textContent = TP.ll ? "Move test plane here" : "Put test plane here";
   $("ctx-measure").textContent = MS.active ? "Add point here" : MS.pts.length ? "New measurement from here" : "Measure from here";
   const m = $("ctxmenu");
   m.style.left = `${e.originalEvent.clientX}px`;
@@ -334,6 +335,89 @@ $("ctx-measure").onclick = () => {
   hideCtx();
 };
 $("ctx-measure-clear").onclick = () => { msClear(); hideCtx(); };
+
+// ---------- test plane: a fake plane position for bench tests (never sent as telemetry, never recorded)
+const TP = { ll: null, mk: null, ring: null, ang: 0, last: 0, aimAt: null, aimT: 0 };
+map.getContainer().appendChild($("testplane"));
+L.DomEvent.disableClickPropagation($("testplane"));
+L.DomEvent.disableScrollPropagation($("testplane"));
+function tpIcon() {
+  return L.divIcon({ className: "plane-icon test-plane", iconSize: [30, 30], iconAnchor: [15, 15],
+    html: '<div class="rot"><svg viewBox="-15 -15 30 30" width="30" height="30"><path d="M0,-13 L4,-2 L13,2 L13,5 L4,3 L2,10 L6,13 L-6,13 L-2,10 L-4,3 L-13,5 L-13,2 L-4,-2 Z"/></svg></div><span class="tp-lbl">TEST</span>' });
+}
+function tpPlace(ll) {
+  TP.ll = ll; TP.ang = 0; TP.center = tpCenterFor(ll); TP.last = performance.now();
+  if (!TP.mk) {
+    TP.mk = L.marker(ll, { icon: tpIcon(), draggable: true, zIndexOffset: 1100, title: "Test plane: drag to move" }).addTo(map);
+    TP.mk.on("dragstart", () => { TP.dragging = true; });
+    TP.mk.on("dragend", () => { TP.dragging = false; });
+    TP.mk.on("drag", (e) => { const p = e.target.getLatLng().wrap(); TP.ll = p; if ($("tp-orbit").checked) TP.center = tpCenterFor(p); tpUpdate(); });
+  } else TP.mk.setLatLng(ll);
+  $("testplane").hidden = false;
+  tpUpdate();
+}
+function tpRemove() {
+  $("tp-aim").checked = false; $("tp-orbit").checked = false;
+  if (TP.mk) TP.mk.remove();
+  if (TP.ring) TP.ring.remove();
+  TP.mk = TP.ring = TP.ll = null;
+  $("testplane").hidden = true;
+}
+function tpAngles() {
+  const h = (S.trk || {}).home;
+  if (!TP.ll || !h || !isNum(h.lat)) return null;
+  const home = L.latLng(h.lat, h.lon), dist = map.distance(home, TP.ll), height = +$("tp-h").value || 0;
+  return { dist, az: brg(home, TP.ll), el: (Math.atan2(height, Math.max(dist, 0.1)) * 180) / Math.PI };
+}
+function tpUpdate() {
+  if (!TP.ll) return;
+  const now = performance.now(), dt = Math.min(1, (now - TP.last) / 1000);
+  TP.last = now;
+  let hdg = 0;
+  if ($("tp-orbit").checked) {
+    const r = Math.max(10, +$("tp-r").value || 150), v = Math.max(1, +$("tp-v").value || 15);
+    TP.ang = (TP.ang + (v / r) * dt * (180 / Math.PI)) % 360;           // clockwise
+    const [la, lo] = dest(TP.center.lat, TP.center.lng, TP.ang, r);
+    TP.ll = L.latLng(la, lo);
+    hdg = (TP.ang + 90) % 360;
+    if (!TP.ring) TP.ring = L.circle(TP.center, { radius: r, color: "#e040fb", weight: 1, dashArray: "4 6", fill: false, interactive: false }).addTo(map);
+    TP.ring.setLatLng(TP.center).setRadius(r);
+  } else if (TP.ring) { TP.ring.remove(); TP.ring = null; }
+  if (TP.mk) {
+    if (!TP.dragging) TP.mk.setLatLng(TP.ll);
+    const rot = TP.mk.getElement() && TP.mk.getElement().querySelector(".rot");
+    if (rot) rot.style.transform = `rotate(${hdg}deg)`;
+  }
+  const a = tpAngles(), info = $("tp-info");
+  let text = a ? `${fmtLen(a.dist)} from HOME at ${a.az.toFixed(0)}°, ${a.el.toFixed(1)}° up` : "Set HOME (right-click → Tracker is here) to get bearing and elevation";
+  let warn = !a;
+  if ($("tp-aim").checked) {
+    const t = S.trk || {}, why = reasons().motor || (!t.home ? "Set HOME first" : !(t.north && isNum(t.front_az)) ? "Set NORTH first" : null);
+    if (why) { text += ` · not aiming: ${why}`; warn = true; }
+    else {
+      const pan = (((a.az - t.front_az) % 360) + 360) % 360, tilt = Math.max(0, Math.min(90, a.el));
+      const moved = !TP.aimAt || Math.abs(((pan - TP.aimAt[0] + 540) % 360) - 180) >= 0.5 || Math.abs(tilt - TP.aimAt[1]) >= 0.5;
+      if (moved && now - TP.aimT >= 250) {      // at most 4 commands a second, only when the aim changes
+        send({ cmd: "trk", op: "manual", pan: +pan.toFixed(1), tilt: +tilt.toFixed(1) });
+        TP.aimAt = [pan, tilt]; TP.aimT = now;
+      }
+      text += ` · aiming: pan ${pan.toFixed(0)}°, tilt ${tilt.toFixed(0)}°`;
+    }
+  }
+  info.textContent = text;
+  info.classList.toggle("warn", warn);
+}
+setInterval(() => { if (TP.ll) tpUpdate(); }, 100);
+$("ctx-testplane").onclick = () => { tpPlace(S.ctxLatLng); hideCtx(); };
+$("tp-remove").onclick = tpRemove;
+// circle around a centre chosen so the plane is on the circle where it is now (at angle TP.ang)
+function tpCenterFor(ll) {
+  const r = Math.max(10, +$("tp-r").value || 150);
+  const [la, lo] = dest(ll.lat, ll.lng, (TP.ang + 180) % 360, r);
+  return L.latLng(la, lo);
+}
+$("tp-orbit").onchange = () => { if (TP.ll) { TP.ang = 0; TP.center = tpCenterFor(TP.ll); } TP.aimAt = null; };
+$("tp-aim").onchange = () => { TP.aimAt = null; tpUpdate(); };
 $("ms-undo").onclick = () => { MS.pts.pop(); if (!MS.pts.length) msClear(); else msDraw(); };
 $("ms-clear").onclick = msClear;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MS.active) msFinish(); });

@@ -146,10 +146,19 @@
   <div class="muted" id="ms-help">Click to add points · double-click or Esc to finish</div>
   <div class="ms-btns"><button id="ms-undo">Undo</button><button id="ms-clear">Clear</button></div>
 </div>
+<div id="testplane" hidden>
+  <div class="tp-head"><span class="tp-badge">TEST PLANE</span> <span class="muted">not real · drag it on the map</span></div>
+  <label>Height <input id="tp-h" type="number" value="100" step="10" min="0" max="5000"> m above HOME</label>
+  <label><input id="tp-orbit" type="checkbox"> Fly circles, radius <input id="tp-r" type="number" value="150" step="10" min="10" max="5000"> m at <input id="tp-v" type="number" value="15" step="1" min="1" max="80"> m/s</label>
+  <label title="Sends MANUAL pan/tilt so the box points at the test plane. Needs NORTH and HOME."><input id="tp-aim" type="checkbox"> Aim the tracker at it</label>
+  <div id="tp-info" class="tp-info"></div>
+  <div class="ms-btns"><button id="tp-remove">Remove</button></div>
+</div>
 <div id="ctxmenu" hidden>
   <div id="ctx-pos" class="muted"></div>
   <button id="ctx-measure">Measure from here</button>
   <button id="ctx-measure-clear" hidden>Clear measurement</button>
+  <button id="ctx-testplane">Put test plane here</button>
   <button id="ctx-home">Tracker is here (set HOME)</button>
   <button id="ctx-cancel">Cancel</button>
 </div>

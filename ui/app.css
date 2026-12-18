@@ -114,6 +114,13 @@ button.stop:hover:not(:disabled) { background: #952828; }
 .ms-lbl::before, .leg-lbl::before { display: none; }
 .leg-lbl { color: #8ff0ff; }
 .leaflet-container.measuring { cursor: crosshair; }
+#testplane { position: absolute; z-index: 1000; bottom: 24px; left: 10px; background: var(--panel); border: 2px solid #e040fb; border-radius: 6px; padding: 7px 10px; box-shadow: 0 4px 16px #0008; display: flex; flex-direction: column; gap: 4px; font-size: 12px; max-width: 330px; }
+#testplane[hidden] { display: none; }
+#testplane input[type=number] { width: 58px; padding: 1px 4px; }
+.tp-badge { background: #e040fb; color: #000; font-weight: 800; padding: 1px 6px; border-radius: 3px; letter-spacing: .05em; }
+.tp-info { color: #f3b8ff; min-height: 16px; } .tp-info.warn { color: var(--warn); }
+.test-plane .rot path { fill: #e040fb; stroke: #fff; stroke-width: 1.5; }
+.test-plane .tp-lbl { position: absolute; top: 30px; left: -6px; background: #e040fb; color: #000; font: 800 9px sans-serif; padding: 0 3px; border-radius: 2px; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; width: 640px; max-width: 90vw; }
 dialog::backdrop { background: #0009; }
 dialog .scroll { max-height: 50vh; overflow-y: auto; }
