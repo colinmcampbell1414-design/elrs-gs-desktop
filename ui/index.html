@@ -37,6 +37,8 @@
   <aside>
     <section id="flight">
       <h2>Flight <span id="fm" class="chip"></span></h2>
+      <div class="chips" title="What the Pi hears: the radio (PPM in), the TX module, and telemetry from the plane"><span id="chip-ppm" class="chip"></span><span id="chip-mod" class="chip"></span><span id="chip-air" class="chip"></span></div>
+      <div id="tele-why" class="reason"></div>
       <div class="grid">
         <div class="cell" id="c-link"><label>Link</label><b id="v-lq">–</b><small id="v-rssi"></small></div>
         <div class="cell" id="c-pwr"><label>Power · rate</label><b id="v-pwr">–</b><small id="v-snr"></small></div>
@@ -116,7 +118,16 @@
       </details>
       <div id="inav-note" class="note" hidden>INAV plane detected. Its flight modes and missions come with the gcs.html merge (phase 2).</div>
     </section>
-    <section id="log"><h2>Events</h2><ol id="events"></ol></section>
+    <section id="log">
+      <div class="tabs"><button id="tab-events" class="tab on">Events</button><button id="tab-raw" class="tab">Raw telemetry</button></div>
+      <ol id="events"></ol>
+      <div id="raw" hidden>
+        <div class="raw-bar"><label><input id="raw-pause" type="checkbox"> Pause</label><button id="raw-copy">Copy</button><span id="raw-age" class="muted"></span></div>
+        <pre id="raw-status">No status from the Pi yet.</pre>
+        <h3>Every message</h3>
+        <pre id="raw-log"></pre>
+      </div>
+    </section>
   </aside>
 </main>
 <div id="ctxmenu" hidden>

@@ -279,6 +279,7 @@ class Sim:
             "ppm": {"ok": True, "fs": False, "n": 16, "hz": 50,
                     "ch": [1500 + round(200 * math.sin(t / 3 + i)) if i < 4 else 1000 for i in range(16)]},
             "mod": {"ok": True, "tx": True, "hz": 250},
+            "air": True,
             "link": {"lq": 100 if d < 1200 else max(70, round(100 - (d - 1200) / 30)),
                      "rssi1": rssi, "rssi2": rssi - 3, "snr": max(-5, round(12 - d / 150)),
                      "pwr": 100 if d < 600 else 250, "rate": 250, "age": 0.1},

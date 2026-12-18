@@ -51,6 +51,7 @@ function send(obj) {
 }
 
 function handle(m) {
+  if (!m.app_ev) rawMsg(m);
   if (m.app_ev) return handleApp(m);
   if (m.ev) return handleEvent(m);
   handleStatus(m);
@@ -246,12 +247,14 @@ function handleStatus(st, fromSnapshot) {
   if (!S.replay && !fromSnapshot) S.lastRx = Date.now();
   if (st.ver) $("ver").textContent = `Pi ${st.ver}`;
   updateFlight(st);
+  updateHealth(st);
   updateTracker(st.trk || {});
   updateMap(st, fromSnapshot);
 }
 function clearView() {
   S.status = null;
   updateFlight({});
+  updateHealth({});
   updateTracker({});
   updateMap({});
 }
@@ -475,6 +478,52 @@ function showExported(m) {
     (m.fmt === "kml" ? ' <span class="muted">(opens in Google Earth if it is installed)</span>' : "");
   $("sess-open-file").onclick = () => send({ app: "open", what: "file", file: m.name });
 }
+
+// ---------- what the Pi hears: radio in, TX module, plane telemetry
+function updateHealth(st) {
+  const p = st.ppm, m = st.mod, air = st.air;
+  chip("chip-ppm", !p ? "" : p.ok && !p.fs ? "ok" : "bad", !p ? "" : p.ok ? (p.fs ? "Radio: failsafe" : `Radio ${p.hz || ""} Hz`.trim()) : "Radio: none");
+  chip("chip-mod", !m ? "" : m.ok ? "ok" : "bad", !m ? "" : m.ok ? `TX module${m.name ? ": " + m.name : ""}` : m.tx ? "TX module: no reply" : "TX module: none");
+  chip("chip-air", air === undefined ? "" : air ? "ok" : "bad", air === undefined ? "" : air ? "Plane telemetry" : "No plane telemetry");
+  let why = "";
+  if (m && !m.tx) why = "The Pi doesn't see a TX module.";
+  else if (m && !m.ok) why = "The TX module isn't answering the Pi: check it is powered and its wiring / baud rate to the Pi.";
+  else if (air === false) why = "No telemetry from the plane: is it powered and bound to this TX module?";
+  if (m && m.warn) why = (why + " " + m.warn).trim();
+  setText("tele-why", why);
+}
+
+// ---------- raw telemetry tab
+const RAW = { log: [], last: null, lastT: 0, dirty: false };
+function rawMsg(m) {
+  if ($("raw-pause").checked) return;
+  const ts = new Date().toLocaleTimeString([], { hour12: false });
+  RAW.log.push(`${ts} ${JSON.stringify(m)}`);
+  if (RAW.log.length > 300) RAW.log.splice(0, RAW.log.length - 300);
+  if (!m.ev) { RAW.last = m; RAW.lastT = Date.now(); }
+  RAW.dirty = true;
+}
+setInterval(() => {   // redraw at most 4 times a second, only while the tab is open
+  if ($("raw").hidden) return;
+  setText("raw-age", RAW.lastT ? `status ${((Date.now() - RAW.lastT) / 1000).toFixed(1)} s ago` : "");
+  if (!RAW.dirty) return;
+  RAW.dirty = false;
+  if (RAW.last) setText("raw-status", JSON.stringify(RAW.last, null, 2));
+  const el = $("raw-log"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+  el.textContent = RAW.log.join("\n");
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}, 250);
+function showTab(raw) {
+  $("events").hidden = raw; $("raw").hidden = !raw;
+  $("tab-events").classList.toggle("on", !raw); $("tab-raw").classList.toggle("on", raw);
+  RAW.dirty = true;
+}
+$("tab-events").onclick = () => showTab(false);
+$("tab-raw").onclick = () => showTab(true);
+$("raw-copy").onclick = () => {
+  const text = (RAW.last ? JSON.stringify(RAW.last, null, 2) + "\n\n" : "") + RAW.log.join("\n");
+  navigator.clipboard.writeText(text).then(() => setText("raw-age", "copied"), () => setText("raw-age", "copy failed"));
+};
 
 // ---------- INAV mission
 const misLayer = L.layerGroup().addTo(map);
