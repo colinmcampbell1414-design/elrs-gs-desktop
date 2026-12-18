@@ -516,13 +516,43 @@ setInterval(() => {   // redraw at most 4 times a second, only while the tab is 
   el.textContent = RAW.log.join("\n");
   if (atEnd) el.scrollTop = el.scrollHeight;
 }, 250);
-function showTab(raw) {
-  $("events").hidden = raw; $("raw").hidden = !raw;
-  $("tab-events").classList.toggle("on", !raw); $("tab-raw").classList.toggle("on", raw);
-  RAW.dirty = true;
+function showTab(which) {
+  for (const [id, el] of [["events", "events"], ["plane", "plane"], ["raw", "raw"]]) {
+    $(el).hidden = which !== id; $("tab-" + id).classList.toggle("on", which === id);
+  }
+  RAW.dirty = true; drawPlane();
 }
-$("tab-events").onclick = () => showTab(false);
-$("tab-raw").onclick = () => showTab(true);
+$("tab-events").onclick = () => showTab("events");
+$("tab-plane").onclick = () => showTab("plane");
+$("tab-raw").onclick = () => showTab("raw");
+
+// plane telemetry: everything in the status except the Pi's own fields
+const PI_KEYS = new Set(["up", "ppm", "mod", "air", "gcs", "trk", "ver", "t"]);
+function flatten(obj, prefix, out) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) flatten(v, key, out);
+    else out.push([key, v]);
+  }
+  return out;
+}
+function drawPlane() {
+  if ($("plane").hidden) return;
+  const st = S.status || {};
+  const groups = Object.keys(st).filter((k) => !PI_KEYS.has(k)).sort();
+  const n = groups.reduce((a, g) => a + (st[g] && typeof st[g] === "object" ? flatten(st[g], "", []).length : 1), 0);
+  setText("plane-info", !S.status ? "No status from the Pi yet."
+    : groups.length ? `${n} values from the plane${st.air === false ? " (the Pi says air: false)" : ""}`
+    : `Nothing from the plane: the Pi hasn't passed on any plane telemetry${st.air === false ? " (air: false)" : ""}.`);
+  $("plane-table").innerHTML = groups.map((g) => {
+    const v = st[g];
+    if (!v || typeof v !== "object" || Array.isArray(v)) return `<tr><td>${esc(g)}</td><td>${esc(JSON.stringify(v))}</td></tr>`;
+    const old = isNum(v.age) && v.age > 3;
+    return `<tr class="grp"><td colspan="2">${esc(g)}${old ? ` · ${v.age.toFixed(0)} s old` : ""}</td></tr>` +
+      flatten(v, "", []).map(([k, x]) => `<tr class="${old ? "old" : ""}"><td>${esc(k)}</td><td>${esc(typeof x === "string" ? x : JSON.stringify(x))}</td></tr>`).join("");
+  }).join("");
+}
+setInterval(drawPlane, 250);
 $("raw-copy").onclick = () => {
   const text = (RAW.last ? JSON.stringify(RAW.last, null, 2) + "\n\n" : "") + RAW.log.join("\n");
   navigator.clipboard.writeText(text).then(() => setText("raw-age", "copied"), () => setText("raw-age", "copy failed"));

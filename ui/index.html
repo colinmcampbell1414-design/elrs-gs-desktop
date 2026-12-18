@@ -120,8 +120,12 @@
       <div id="inav-note" class="note" hidden>INAV plane detected. Its flight modes and missions come with the gcs.html merge (phase 2).</div>
     </section>
     <section id="log">
-      <div class="tabs"><button id="tab-events" class="tab on">Events</button><button id="tab-raw" class="tab">Raw telemetry</button></div>
+      <div class="tabs"><button id="tab-events" class="tab on">Events</button><button id="tab-plane" class="tab">Plane telemetry</button><button id="tab-raw" class="tab">Raw (all)</button></div>
       <ol id="events"></ol>
+      <div id="plane" hidden>
+        <div class="raw-bar"><span id="plane-info" class="muted"></span></div>
+        <table id="plane-table" class="kv"></table>
+      </div>
       <div id="raw" hidden>
         <div class="raw-bar"><label><input id="raw-pause" type="checkbox"> Pause</label><button id="raw-copy">Copy</button><span id="raw-age" class="muted"></span></div>
         <pre id="raw-status">No status from the Pi yet.</pre>

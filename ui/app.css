@@ -85,7 +85,13 @@ button.stop:hover:not(:disabled) { background: #952828; }
 .tab { padding: 2px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: transparent; }
 .tab.on { color: var(--text); background: #26313c; border-color: var(--accent); }
 #raw { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-#raw[hidden] { display: none !important; }
+#raw[hidden], #plane[hidden] { display: none !important; }
+#plane { flex: 1; overflow-y: auto; min-height: 0; }
+.kv { width: 100%; border-collapse: collapse; font: 12px/1.4 Consolas, monospace; }
+.kv td { padding: 1px 6px; border-bottom: 1px solid #222b34; vertical-align: top; word-break: break-all; }
+.kv td:first-child { color: var(--muted); white-space: nowrap; width: 40%; }
+.kv tr.grp td { color: var(--accent); font-weight: 700; padding-top: 6px; }
+.kv tr.old td:last-child { color: var(--warn); }
 .raw-bar { display: flex; gap: 10px; align-items: center; font-size: 12px; margin-bottom: 4px; }
 #raw pre { margin: 0; background: #0d1217; border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: 11px/1.35 Consolas, monospace; overflow: auto; white-space: pre; }
 #raw-status { max-height: 320px; flex: none; }
