@@ -75,6 +75,7 @@ def _loop_length(pts) -> float:
 
 
 SIM_GPS_TTL = 2.0
+WIFI_SSID, WIFI_IP, WIFI_AUTO_OFF_S = "ELRS-GS", "192.168.4.1", 1800
 
 
 def _angle_diff(a: float, b: float) -> float:
@@ -124,6 +125,10 @@ class Sim:
         self.tilt_rate = tilt_rate
         self._slew_at = 0.0
         self.sim_gps: dict | None = None   # spoofed plane GPS from the app's test plane (expires)
+        # Wi-Fi hotspot for updates (like the real Pi: off when armed, after 30 min, at boot)
+        self.armed = False                 # CH5 > 1700 us on the real Pi
+        self.wifi_on_t: float | None = None
+        self.pending: list[dict] = []      # events raised while building a status (auto-off)
         self.test_until = 0.0
 
     def now(self) -> float:
@@ -289,6 +294,41 @@ class Sim:
 
     # status
 
+    # Wi-Fi hotspot
+
+    def _wifi_ev(self, text: str, level: str = "info", **extra) -> dict:
+        return {"ev": "wifi", "on": self.wifi_on_t is not None, "text": text, "level": level, **extra}
+
+    def wifi_op(self, cmd: dict) -> list[dict]:
+        t = self.now()
+        if "on" not in cmd:
+            return []
+        if cmd.get("on"):
+            if self.armed:
+                return [self._wifi_ev("Wi-Fi not turned on: the plane is armed", "error")]
+            if self.wifi_on_t is None:
+                self.wifi_on_t = t
+                return [self._wifi_ev(f'Wi-Fi hotspot on (from the app): join "{WIFI_SSID}" (5 GHz ch 36), Pi at {WIFI_IP}',
+                                      "warn", ssid=WIFI_SSID, ip=WIFI_IP)]
+            return []
+        if self.wifi_on_t is not None:
+            self.wifi_on_t = None
+            return [self._wifi_ev("Wi-Fi off (from the app)")]
+        return []
+
+    def wifi_status(self, t: float) -> dict:
+        if self.wifi_on_t is not None and self.armed:
+            self.wifi_on_t = None
+            self.pending.append(self._wifi_ev("Wi-Fi off (plane armed - keeps the radio quiet in flight)"))
+        if self.wifi_on_t is not None and t - self.wifi_on_t >= WIFI_AUTO_OFF_S:
+            self.wifi_on_t = None
+            self.pending.append(self._wifi_ev("Wi-Fi off (auto-off after 30 min)"))
+        on = self.wifi_on_t is not None
+        up = on and t - self.wifi_on_t >= 3.0          # the hotspot takes a few seconds to start
+        return {"on": on, "mode": "hotspot", "connected": up, "ssid": WIFI_SSID if up else None,
+                "ip": WIFI_IP if up else None, "clients": (1 if t - self.wifi_on_t >= 6.0 else 0) if up else 0,
+                "auto_off_s": round(WIFI_AUTO_OFF_S - (t - self.wifi_on_t)) if on else None}
+
     def status(self) -> dict:
         t = self.now()
         p = self.plane(t)
@@ -301,8 +341,10 @@ class Sim:
         return {
             "up": round(t, 2),
             "ppm": {"ok": True, "fs": False, "n": 16, "hz": 50,
-                    "ch": [1500 + round(200 * math.sin(t / 3 + i)) if i < 4 else 1000 for i in range(16)]},
+                    "ch": [1500 + round(200 * math.sin(t / 3 + i)) if i < 4 else (1800 if i == 4 and self.armed else 1000)
+                           for i in range(16)]},
             "mod": {"ok": True, "tx": True, "hz": 250},
+            "wifi": self.wifi_status(t),
             "air": True,
             "link": {"lq": 100 if d < 1200 else max(70, round(100 - (d - 1200) / 30)),
                      "rssi1": rssi, "rssi2": rssi - 3, "snr": max(-5, round(12 - d / 150)),
@@ -435,7 +477,8 @@ class FakePi:
                     elif json_mode:
                         with self._lock:
                             st = self.sim.status()
-                        conn.sendall(encode(st))
+                            evs, self.sim.pending = self.sim.pending, []
+                        conn.sendall(encode(st) + b"".join(encode(e) for e in evs))
                     else:  # raw CRSF until hello: sync byte, length, type, payload, crc
                         conn.sendall(b"\xc8\x0c\x14" + os.urandom(10))
         except OSError:
@@ -452,6 +495,9 @@ class FakePi:
         if name == "trk":
             with self._lock:
                 return self.sim.trk_op(cmd)
+        if name == "wifi":
+            with self._lock:
+                return self.sim.wifi_op(cmd)
         if name == "ping":
             return []  # the real Pi doesn't answer ping yet either
         if name == "mis_up":

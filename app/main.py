@@ -36,11 +36,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"local bridge port (default {DEFAULT_PORT})")
     ap.add_argument("--data-dir", help=r"settings, recordings and tiles (default %%APPDATA%%\ELRS-GS)")
     ap.add_argument("--browser", action="store_true", help="don't open a window; print the URL instead")
+    ap.add_argument("--fake-ssh", metavar="DIR", help="desk testing: Update Pi / diag.txt use this local folder instead of SSH")
     ap.add_argument("--smoke", type=float, metavar="SECONDS", help="close the window after this long (start-up check)")
     args = ap.parse_args(argv)
 
     data_dir = Path(args.data_dir) if args.data_dir else settings.settings_dir()
-    backend = Backend(data_dir, target=args.target)
+    factory = None
+    if args.fake_ssh:
+        from app.pitools import FakePiTools
+        factory = lambda d, emit: FakePiTools(d, emit, Path(args.fake_ssh))
+    backend = Backend(data_dir, target=args.target, pitools_factory=factory)
     bridge = Bridge(backend, resource_dir() / "ui", port=args.port)
     try:
         bridge.start()

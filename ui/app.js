@@ -70,6 +70,10 @@ function handleApp(m) {
     case "tiles": return showTiles(m);
     case "motor": return showMotor(m.motor);
     case "mission": return showMission(m.mission);
+    case "pitools": return ptLog(m.line);
+    case "pi_job": return ptJob(m);
+    case "diag": $("pt-diag-text").hidden = false; $("pt-diag-text").textContent = m.text; return;
+    case "staged": return;
   }
 }
 
@@ -465,6 +469,7 @@ function handleStatus(st, fromSnapshot) {
   if (st.ver) { $("ver").textContent = `Pi ${st.ver}`; setSim(st.ver); }
   updateFlight(st);
   updateHealth(st);
+  updateWifi(st);
   updateTracker(st.trk || {});
   updateMap(st, fromSnapshot);
 }
@@ -780,6 +785,78 @@ setInterval(drawPlane, 250);
 $("raw-copy").onclick = () => {
   const text = (RAW.last ? JSON.stringify(RAW.last, null, 2) + "\n\n" : "") + RAW.log.join("\n");
   navigator.clipboard.writeText(text).then(() => setText("raw-age", "copied"), () => setText("raw-age", "copy failed"));
+};
+
+// ---------- Wi-Fi hotspot and Pi tools (update over SSH, diag.txt)
+S.wifi = null; S.ptJob = null;
+const armed = (st) => !!(st && st.ppm && Array.isArray(st.ppm.ch) && st.ppm.ch[4] > 1700);
+function updateWifi(st) {
+  const w = st.wifi || null;
+  S.wifi = w;
+  const b = $("wifi-btn"), isArmed = armed(st);
+  b.hidden = !w;
+  if (!w) return;
+  const left = isNum(w.auto_off_s) ? ` · off in ${mmss(w.auto_off_s)}` : "";
+  const text = !w.on ? "Wi-Fi off" : !w.connected ? "Wi-Fi starting…"
+    : `Wi-Fi ${w.ssid || ""} · ${w.ip || ""}${isNum(w.clients) ? ` · ${w.clients} joined` : ""}${left}`;
+  b.textContent = text;
+  b.className = "wifi" + (w.on ? (w.connected ? " up" : " on") : "");
+  b.disabled = !!baseReason() || (!w.on && isArmed);
+  b.title = isArmed && !w.on ? "The plane is armed: the Pi won't turn Wi-Fi on" : b.title;
+  setText("pt-wifi-txt", text);
+  chip("pt-wifi", w.connected ? "ok" : w.on ? "" : "bad", w.connected ? "hotspot up" : w.on ? "starting" : "Wi-Fi off");
+  $("pt-wifi-on").disabled = w.on || isArmed || !!baseReason();
+  ptButtons();
+}
+$("wifi-btn").onclick = () => send({ cmd: "wifi", on: !(S.wifi && S.wifi.on) });
+$("pt-wifi-on").onclick = () => send({ cmd: "wifi", on: true });
+$("btn-pitools").onclick = () => { ptButtons(); $("dlg-pitools").showModal(); };
+$("pt-close").onclick = () => $("dlg-pitools").close();
+$("pt-join").onclick = () => send({ app: "wlan", op: "join" });
+$("pt-off").onclick = () => { send({ cmd: "wifi", on: false }); send({ app: "wlan", op: "rejoin" }); };
+const ptHost = () => $("pt-host").value.trim() || "192.168.4.1";
+$("pt-check").onclick = () => send({ app: "pi_job", what: "check", host: ptHost() });
+$("pt-key").onclick = () => send({ app: "pi_job", what: "key", host: ptHost() });
+$("pt-diag").onclick = () => send({ app: "pi_job", what: "diag", host: ptHost() });
+function ptLog(line) {
+  const el = $("pt-log");
+  el.textContent += line + "\n";
+  if (el.textContent.length > 200000) el.textContent = el.textContent.slice(-150000);
+  el.scrollTop = el.scrollHeight;
+}
+function ptJob(m) {
+  S.ptJob = m.state === "running" ? m.what : null;
+  if (m.what === "update" && m.state !== "running")
+    ptLog(m.state === "done" ? "✔ Update finished. Turn Wi-Fi off when you're done (button below)." : "✖ Update failed: see above.");
+  ptButtons();
+}
+// the chosen folder's files: app/*.py and config.ini are ticked by default
+let ptFiles = [];
+$("pt-folder").onchange = () => {
+  ptFiles = [...$("pt-folder").files].map((f) => ({ f, rel: f.webkitRelativePath.split("/").slice(1).join("/") }))
+    .filter((x) => x.rel && !/(^|\/)(__pycache__|\.git|\.venv)(\/|$)/.test(x.rel) && x.f.size < 7e5 && /^[\w\-]+(\/[\w\-]+)*\.\w{1,8}$/.test(x.rel))
+    .sort((a, b) => a.rel.localeCompare(b.rel));
+  $("pt-files").innerHTML = ptFiles.length ? ptFiles.map((x, i) =>
+    `<label><input type="checkbox" data-i="${i}" ${/^app\/[^/]+\.py$|^config\.ini$/.test(x.rel) ? "checked" : ""}> ${esc(x.rel)}</label>`).join("")
+    : '<span class="muted">No usable files in that folder.</span>';
+  ptButtons();
+};
+$("pt-files").addEventListener("change", ptButtons);
+const ptChosen = () => [...document.querySelectorAll("#pt-files input:checked")].map((c) => ptFiles[+c.dataset.i]);
+function ptButtons() {
+  const up = !!(S.wifi && S.wifi.connected), busy = !!S.ptJob, n = ptChosen().length;
+  $("pt-update").disabled = !up || busy || !n;
+  $("pt-update").title = !up ? "Turn the Pi's hotspot on first (and join it)" : !n ? "Choose the Pi program folder and tick files" : busy ? "Busy" : `Copy ${n} files and restart the Pi program`;
+  for (const id of ["pt-check", "pt-key", "pt-diag"]) $(id).disabled = busy;
+}
+$("pt-update").onclick = async () => {
+  const chosen = ptChosen();
+  if (!chosen.length || !confirm(`Copy ${chosen.length} files to the Pi and restart its program?\n\n${chosen.map((x) => x.rel).join("\n")}`)) return;
+  const b64 = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = bad; r.readAsDataURL(f); });
+  const files = await Promise.all(chosen.map(async (x) => ({ path: x.rel, b64: await b64(x.f) })));
+  send({ app: "stage_clear" });
+  for (const f of files) send({ app: "stage_file", ...f });
+  send({ app: "pi_job", what: "update", host: ptHost() });
 };
 
 // ---------- INAV mission

@@ -40,6 +40,25 @@ alt in metres, as in the .mission file; check against gcs.html), whether `manual
 at once (the motor test and Go/Park send it), the pan range/wrap of the real box, and what `set_home` does without `alt`
 (the map's right-click sends lat/lon only).
 
+## Updating the Pi over its hotspot (Pi tools)
+
+1. **Wi-Fi** (connection bar) turns on the Pi's own hotspot, ELRS-GS, with the Pi at 192.168.4.1. It never joins
+   your home Wi-Fi. The Pi turns it off when the plane is armed, after 30 min, and at every reboot. It's
+   a 2.4/5 GHz radio next to the ELRS antenna, so turn it off when you're done.
+2. **Pi tools → Join ELRS-GS on this PC.** The first time, Windows asks for the hotspot password from the
+   Pi's `config.ini`. The app never stores it. This PC has no internet while it's joined.
+3. **Set up SSH key** (once). The app makes its own key in `%APPDATA%\ELRS-GS\ssh`, then opens a window
+   where you type colin's Pi password once. After that, **Check** should say "Key works".
+4. Choose the Pi program folder. `app/*.py` and `config.ini` are ticked by default. Then press **Update Pi**.
+   It copies the files to `/tmp/elrs-gs-update/`, then runs
+   `sudo cp -r /tmp/elrs-gs-update/* /boot/firmware/elrs-gs/ && sudo systemctl restart elrs-gs`.
+   Bluetooth drops for about 10 s and reconnects by itself. The log is in `%APPDATA%\ELRS-GS\pi-update.log`.
+5. **Get diag.txt** shows the Pi's diag file, with no SD card pulling needed.
+6. **Turn Wi-Fi off and rejoin my network.**
+
+Desk testing: `python -m app.main --target tcp://127.0.0.1:5799 --fake-ssh <folder>` uses a local folder
+instead of SSH, and only logs the netsh commands.
+
 ## Pi side: GPS spoof for the test plane (`sim_gps`)
 
 The test plane's "Spoof plane GPS" mode runs the Pi's own AUTO tracking on a fake position, so the
@@ -62,7 +81,7 @@ with an unknown-op error. "Aim with MANUAL" works today but bypasses the Pi's AU
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 92 tests
+.\.venv\Scripts\python -m pytest                                  # 96 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it

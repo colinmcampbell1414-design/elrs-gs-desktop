@@ -22,6 +22,8 @@
   </select>
   <input id="target" spellcheck="false" placeholder="auto" hidden title="auto, a Bluetooth address, COMn[@baud] or tcp://host:port, optionally ending #crsf">
   <button id="btn-connect">Connect</button>
+  <button id="wifi-btn" class="wifi" title="The Pi's own Wi-Fi hotspot, for updates. Off when the plane is armed, after 30 min, and at every reboot">Wi-Fi off</button>
+  <button id="btn-pitools" title="Update the Pi or get diag.txt over its hotspot">Pi tools</button>
   <span id="age" class="muted"></span>
   <span id="ver" class="muted"></span>
   <span class="spacer"></span>
@@ -181,6 +183,23 @@
   <div id="mis-table" class="mis-table"></div>
   <p class="note">The upload format hasn't been checked against the Pi's code yet: check the Events list for the Pi's answer, and check the mission in INAV Configurator or mwp before flying it.</p>
   <div class="dlg-btns"><button id="mis-up" disabled>Upload to plane</button><button id="mis-clear" disabled>Clear</button><button id="mis-close">Close</button></div>
+</dialog>
+<dialog id="dlg-pitools">
+  <h2>Pi tools <span id="pt-wifi" class="chip"></span></h2>
+  <p class="note">The hotspot is a 2.4/5 GHz radio right next to the ELRS antenna: turn it off when you're done.
+     The Pi also turns it off when the plane is armed, after 30 minutes, and at every reboot.</p>
+  <ol class="pt-steps">
+    <li><button id="pt-wifi-on">Turn the Pi's hotspot on</button> <span id="pt-wifi-txt" class="muted"></span></li>
+    <li><button id="pt-join">Join ELRS-GS on this PC</button> <span class="muted">this PC has no internet while it's joined</span></li>
+    <li>Pi <input id="pt-host" value="192.168.4.1" spellcheck="false" title="192.168.4.1 on the hotspot, or the Tailscale name home-pi"> user colin
+        <button id="pt-check">Check</button> <button id="pt-key" title="Makes this PC's key and installs it on the Pi: type colin's password once, in the window that opens">Set up SSH key</button></li>
+    <li><label>Pi program folder <input id="pt-folder" type="file" webkitdirectory multiple></label>
+        <div id="pt-files" class="pt-files"></div>
+        <button id="pt-update" disabled>Update Pi</button> <button id="pt-diag">Get diag.txt</button></li>
+  </ol>
+  <pre id="pt-log" class="pt-log"></pre>
+  <pre id="pt-diag-text" class="pt-log" hidden></pre>
+  <div class="dlg-btns"><button id="pt-off">Turn Wi-Fi off and rejoin my network</button><button id="pt-close">Close</button></div>
 </dialog>
 <dialog id="dlg-offline">
   <h2>Offline map</h2>

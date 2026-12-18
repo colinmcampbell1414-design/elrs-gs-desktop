@@ -7,8 +7,11 @@ UI clients talk JSON over the bridge's WebSocket:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shutil
+import subprocess
 import re
 import threading
 import time
@@ -19,6 +22,7 @@ from app import export
 from app import mission as mission_mod
 from app import settings as settings_mod
 from app.motortest import MotorTest
+from app.pitools import DEFAULT_HOST, FakePiTools, PiTools, check_host, check_rel_path
 from app.link import Link, all_com_ports, bluetooth_com_ports, paired_devices, parse_target
 from app.recorder import Player, Recorder, list_sessions, load_session
 from app.tiles import SOURCES, TileCache, TileJob, count_tiles, validate_area
@@ -81,7 +85,7 @@ class View:
 
 class Backend:
     def __init__(self, data_dir: Path, target: str | None = None, link_factory=Link,
-                 tile_fetch=None, save_settings: bool = True):
+                 tile_fetch=None, save_settings: bool = True, pitools_factory=None):
         self.data_dir = Path(data_dir)
         self.settings_path = self.data_dir / "settings.json"
         self.settings = settings_mod.load(self.settings_path)
@@ -103,6 +107,11 @@ class Backend:
         self._gen = 0
         self.motor: MotorTest | None = None
         self.mission: dict | None = None   # the opened .mission file
+        emit = lambda line: self._broadcast({"app_ev": "pitools", "line": line})
+        self.pitools = (pitools_factory or PiTools)(self.data_dir, emit)
+        self.pi_job: threading.Thread | None = None
+        self.staging = self.data_dir / "update-staging"
+        self.prev_ssid: str | None = None   # the PC's Wi-Fi before joining the Pi's hotspot
         self.status_t = 0.0      # when the last live status came in (monotonic)
 
     # --- life cycle
@@ -391,6 +400,86 @@ class Backend:
             raise ValueError("not connected to the Pi")
         if link.send(mission_mod.command(m["wps"])):
             self._notice(None, f"Mission {m['name']}: {len(m['wps'])} waypoints sent to the Pi")
+
+    # --- Pi tools: update over the Pi's hotspot, diag.txt, joining the hotspot
+
+    def _app_stage_clear(self, ws, msg):
+        shutil.rmtree(self.staging, ignore_errors=True)
+        self.staging.mkdir(parents=True, exist_ok=True)
+        self._reply(ws, {"app_ev": "staged", "files": []})
+
+    def _app_stage_file(self, ws, msg):
+        rel = check_rel_path(str(msg.get("path")))
+        data = base64.b64decode(str(msg.get("b64", "")), validate=True)
+        if len(data) > 2_000_000:
+            raise ValueError(f"{rel} is too big")
+        out = self.staging / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        files = sorted(p.relative_to(self.staging).as_posix() for p in self.staging.rglob("*") if p.is_file())
+        self._reply(ws, {"app_ev": "staged", "files": files})
+
+    def _app_pi_job(self, ws, msg):
+        what, host = msg.get("what"), check_host(str(msg.get("host") or DEFAULT_HOST))
+        jobs = {"check": lambda: self.pitools.check(host),
+                "key": lambda: self.pitools.install_key(host),
+                "update": lambda: self.pitools.update(host, self.staging),
+                "diag": lambda: self._diag(host)}
+        if what not in jobs:
+            raise ValueError(f"unknown job {what!r}")
+        with self.lock:
+            if self.pi_job and self.pi_job.is_alive():
+                raise ValueError("another Pi job is still running")
+
+            def run():
+                self._broadcast({"app_ev": "pi_job", "what": what, "state": "running"})
+                try:
+                    ok = jobs[what]()
+                    state = "failed" if ok is False else "done"
+                except Exception as e:      # shown to the user, never fatal
+                    self.pitools.say(f"{what} failed: {e}")
+                    state = "failed"
+                self._broadcast({"app_ev": "pi_job", "what": what, "state": state})
+
+            self.pi_job = threading.Thread(target=run, name=f"pi-{what}", daemon=True)
+            self.pi_job.start()
+
+    def _diag(self, host):
+        text = self.pitools.diag(host, self.data_dir / "diag.txt")
+        self._broadcast({"app_ev": "diag", "text": text})
+        return True
+
+    def _netsh(self, *args) -> tuple[int, str]:
+        if isinstance(self.pitools, FakePiTools):      # tests and desk runs never touch the PC's real Wi-Fi
+            self.pitools.say("(fake) netsh wlan " + " ".join(args))
+            return (0, "    SSID                   : HomeNet\n") if args[:2] == ("show", "interfaces") else (0, "")
+        p = subprocess.run(["netsh", "wlan", *args], capture_output=True, text=True, errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=20)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+    def _app_wlan(self, ws, msg):
+        op = msg.get("op")
+        if op == "join":
+            _, out = self._netsh("show", "interfaces")
+            m = re.search(r"^\s*SSID\s*:\s*(.+?)\s*$", out, re.M)
+            if m and m.group(1) != "ELRS-GS":
+                self.prev_ssid = m.group(1)
+            rc, out = self._netsh("connect", "name=ELRS-GS", "ssid=ELRS-GS")
+            if rc == 0:
+                self.pitools.say("Joining the ELRS-GS hotspot (this PC has no internet while it's joined)")
+            else:
+                self.pitools.say("Windows has no saved ELRS-GS network yet: join ELRS-GS in the Wi-Fi list "
+                                 "that just opened (the password is in the Pi's config.ini)")
+                if hasattr(os, "startfile"):
+                    os.startfile("ms-availablenetworks:")
+        elif op == "rejoin":
+            if not self.prev_ssid or not re.fullmatch(r"[^\x00-\x1f\"]{1,32}", self.prev_ssid):
+                self.pitools.say("No earlier Wi-Fi network to go back to: pick one in Windows' Wi-Fi list")
+                return
+            rc, out = self._netsh("connect", f"name={self.prev_ssid}")
+            self.pitools.say(f"Rejoining {self.prev_ssid}" if rc == 0 else f"Couldn't rejoin {self.prev_ssid}: {out.strip()[:200]}")
+        else:
+            raise ValueError(f"unknown wlan op {op!r}")
 
     # --- stepper bench test
 
