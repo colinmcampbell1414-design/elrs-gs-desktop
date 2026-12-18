@@ -258,6 +258,8 @@ map.on("contextmenu", (e) => {
   const reason = baseReason();
   $("ctx-home").disabled = !!reason;
   $("ctx-home").title = reason || "Sends set_home with this spot";
+  $("ctx-measure-clear").hidden = !MS.pts.length;
+  $("ctx-measure").textContent = MS.active ? "Add point here" : MS.pts.length ? "New measurement from here" : "Measure from here";
   const m = $("ctxmenu");
   m.style.left = `${e.originalEvent.clientX}px`;
   m.style.top = `${e.originalEvent.clientY}px`;
@@ -270,6 +272,71 @@ $("ctx-home").onclick = () => {
   hideCtx();
 };
 $("ctx-cancel").onclick = hideCtx;
+
+// ---------- measuring tool (right-click "Measure from here")
+const fmtLen = (m) => (m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(2)} km`);
+function brg(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r);
+  return ((Math.atan2(y, x) / r) + 360) % 360;
+}
+const MS = { active: false, pts: [], layer: L.layerGroup().addTo(map) };
+map.getContainer().appendChild($("measure"));
+L.DomEvent.disableClickPropagation($("measure"));
+L.DomEvent.disableScrollPropagation($("measure"));
+function msDraw(cursor) {
+  MS.layer.clearLayers();
+  const pts = MS.pts;
+  let total = 0;
+  pts.forEach((p, i) => {
+    if (i) total += map.distance(pts[i - 1], p);
+    L.circleMarker(p, { radius: 4, color: "#fff", weight: 2, fillColor: "#ff4081", fillOpacity: 1 })
+      .bindTooltip(i ? fmtLen(total) : "start", { permanent: true, direction: "right", offset: [6, 0], className: "ms-lbl" }).addTo(MS.layer);
+  });
+  if (pts.length > 1) L.polyline(pts, { color: "#ff4081", weight: 3 }).addTo(MS.layer);
+  let leg = "";
+  if (pts.length > 1) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; leg = `last leg ${fmtLen(map.distance(a, b))} at ${brg(a, b).toFixed(0)}°`; }
+  if (MS.active && cursor && pts.length) {
+    const a = pts[pts.length - 1], d = map.distance(a, cursor);
+    L.polyline([a, cursor], { color: "#ff4081", weight: 2, dashArray: "5 5", interactive: false }).addTo(MS.layer);
+    setText("ms-total", fmtLen(total + d));
+    leg = `to cursor ${fmtLen(d)} at ${brg(a, cursor).toFixed(0)}°`;
+  } else setText("ms-total", fmtLen(total));
+  setText("ms-leg", leg);
+  $("ms-help").textContent = MS.active ? "Click to add points · double-click or Esc to finish" : `${pts.length} points · right-click to measure again`;
+  $("measure").hidden = !pts.length;
+}
+function msStart(ll) {
+  MS.active = true; MS.pts = [ll];
+  map.doubleClickZoom.disable();
+  map.getContainer().classList.add("measuring");
+  msDraw();
+}
+function msFinish() {
+  if (!MS.active) return;
+  MS.active = false;
+  map.doubleClickZoom.enable();
+  map.getContainer().classList.remove("measuring");
+  msDraw();
+}
+function msClear() { msFinish(); MS.pts = []; msDraw(); }
+map.on("click", (e) => { if (MS.active) { MS.pts.push(e.latlng.wrap()); msDraw(); } });
+map.on("dblclick", (e) => {
+  if (!MS.active) return;
+  L.DomEvent.stop(e);
+  // a double-click also fired two clicks at the same spot: keep one
+  while (MS.pts.length > 1 && map.distance(MS.pts[MS.pts.length - 1], MS.pts[MS.pts.length - 2]) < 0.5) MS.pts.pop();
+  msFinish();
+});
+map.on("mousemove", (e) => { if (MS.active) msDraw(e.latlng.wrap()); });
+$("ctx-measure").onclick = () => {
+  if (MS.active) { MS.pts.push(S.ctxLatLng); msDraw(); } else msStart(S.ctxLatLng);
+  hideCtx();
+};
+$("ctx-measure-clear").onclick = () => { msClear(); hideCtx(); };
+$("ms-undo").onclick = () => { MS.pts.pop(); if (!MS.pts.length) msClear(); else msDraw(); };
+$("ms-clear").onclick = msClear;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MS.active) msFinish(); });
 document.addEventListener("mousedown", (e) => { if (!$("ctxmenu").contains(e.target)) hideCtx(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
 
@@ -315,7 +382,10 @@ function updateFlight(st) {
 // ---------- tracker
 function chip(id, cls, text) { const el = $(id); el.className = "chip " + cls; el.textContent = text; }
 function updateTracker(t) {
-  S.trk = t;
+  const hk = t.home ? `${t.home.lat},${t.home.lon}` : "";
+  const homeMoved = hk !== S.homeKey;
+  S.trk = t; S.homeKey = hk;
+  if (homeMoved && S.mission) showMission(S.mission);   // "From HOME" distances
   const known = Object.keys(t).length > 0;
   chip("chip-board", t.board === true ? "ok" : t.board === false ? "bad" : "", t.board === false ? "No board" : "Board");
   chip("chip-north", t.north ? "ok" : "", "NORTH");
@@ -427,7 +497,7 @@ $("mt-run").onclick = () => {
 };
 $("mt-stop").onclick = () => send({ app: "motor_stop" });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open]") && !$("mt-stop").disabled) send({ app: "motor_stop" });
+  if (e.key === "Escape" && S.motor && S.motor.state === "running" && !document.querySelector("dialog[open]")) send({ app: "motor_stop" });
 });
 function showMotor(m) {
   S.motor = m || null;
@@ -620,15 +690,47 @@ function showMission(m) {
   updateMissionButtons();
   if (!m) { setText("mis-info", "No mission open."); $("mis-table").innerHTML = ""; return; }
   const s = m.summary;
-  setText("mis-info", `${m.name}: ${s.count} waypoints, ${fmtDist(s.dist)} of legs, up to ${s.max_alt.toFixed(0)} m${s.rth ? ", ends with RTH" : ""}.`);
-  const pts = m.wps.filter((w) => !["RTH", "JUMP", "SET_HEAD"].includes(w.action));
-  $("mis-table").innerHTML = "<table><tr><th>#</th><th>Action</th><th>Lat</th><th>Lon</th><th>Alt</th><th>P1</th><th>P2</th><th>P3</th></tr>" +
-    m.wps.map((w) => `<tr><td>${w.no}</td><td>${esc(w.action)}</td><td>${w.lat.toFixed(6)}</td><td>${w.lon.toFixed(6)}</td><td>${w.alt.toFixed(0)} m</td><td>${w.p1}</td><td>${w.p2}</td><td>${w.p3}</td></tr>`).join("") + "</table>";
+  const NOPOS = ["RTH", "JUMP", "SET_HEAD"];
+  const pts = m.wps.filter((w) => !NOPOS.includes(w.action));
+  // distances: leg from the previous positioned waypoint, running total, and from HOME (the tracker's, else waypoint 1)
+  const th = (S.trk || {}).home, home = th && isNum(th.lat) ? L.latLng(th.lat, th.lon) : pts.length ? L.latLng(pts[0].lat, pts[0].lon) : null;
+  const homeName = th && isNum(th.lat) ? "HOME" : "WP 1";
+  let prev = null, total = 0, far = 0;
+  const info = new Map();
+  for (const w of pts) {
+    const ll = L.latLng(w.lat, w.lon), leg = prev ? map.distance(prev, ll) : null;
+    total += leg || 0;
+    const fh = home ? map.distance(home, ll) : null;
+    far = Math.max(far, fh || 0);
+    info.set(w.no, { leg, brg: prev ? brg(prev, ll) : null, total, fh });
+    prev = ll;
+  }
+  const back = home && prev ? map.distance(prev, home) : 0;     // RTH leg home
+  const hasRth = m.wps.some((w) => w.action === "RTH");
+  setText("mis-info", `${m.name}: ${s.count} waypoints · ${fmtLen(total)} of legs` +
+    (hasRth && back > 1 ? ` + ${fmtLen(back)} RTH = ${fmtLen(total + back)}` : "") +
+    ` · farthest ${fmtLen(far)} from ${homeName} · up to ${s.max_alt.toFixed(0)} m.`);
+  $("mis-table").innerHTML = `<table><tr><th>#</th><th>Action</th><th>Alt</th><th>Leg</th><th>Brg</th><th>Total</th><th>From ${homeName}</th><th>Lat</th><th>Lon</th><th>P1</th><th>P2</th><th>P3</th></tr>` +
+    m.wps.map((w) => {
+      const i = info.get(w.no) || {};
+      return `<tr><td>${w.no}</td><td>${esc(w.action)}</td><td>${w.alt.toFixed(0)} m</td><td>${i.leg != null ? fmtLen(i.leg) : ""}</td>` +
+        `<td>${i.brg != null ? i.brg.toFixed(0) + "°" : ""}</td><td>${i.total != null && i.leg != null ? fmtLen(i.total) : ""}</td>` +
+        `<td>${i.fh != null ? fmtLen(i.fh) : w.action === "RTH" && back ? fmtLen(back) + " back" : ""}</td>` +
+        `<td>${w.lat.toFixed(6)}</td><td>${w.lon.toFixed(6)}</td><td>${w.p1}</td><td>${w.p2}</td><td>${w.p3}</td></tr>`;
+    }).join("") + "</table>";
   if (!pts.length) return;
   L.polyline(pts.map((w) => [w.lat, w.lon]), { color: "#00bcd4", weight: 2.5, dashArray: "6 5" }).addTo(misLayer);
-  for (const w of pts)
+  for (let k = 1; k < pts.length; k++) {      // leg length at each leg's middle
+    const a = pts[k - 1], b = pts[k];
+    L.tooltip({ permanent: true, direction: "center", className: "leg-lbl", interactive: false })
+      .setLatLng([(a.lat + b.lat) / 2, (a.lon + b.lon) / 2]).setContent(fmtLen(info.get(b.no).leg)).addTo(misLayer);
+  }
+  for (const w of pts) {
+    const i = info.get(w.no);
     L.marker([w.lat, w.lon], { icon: L.divIcon({ className: "wp-num", html: String(w.no) }) })
-      .bindTooltip(`${w.no} ${w.action} · ${w.alt.toFixed(0)} m`).addTo(misLayer);
+      .bindTooltip(`${w.no} ${w.action} · ${w.alt.toFixed(0)} m` + (i.leg != null ? `<br>leg ${fmtLen(i.leg)} at ${i.brg.toFixed(0)}° · total ${fmtLen(i.total)}` : "") +
+        (i.fh != null ? `<br>${fmtLen(i.fh)} from ${homeName}` : "")).addTo(misLayer);
+  }
   const key = m.name + ":" + m.wps.length;
   if (S.misFit !== key) { S.misFit = key; map.fitBounds(L.latLngBounds(pts.map((w) => [w.lat, w.lon])).pad(0.2)); }
 }

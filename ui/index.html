@@ -141,8 +141,15 @@
     </section>
   </aside>
 </main>
+<div id="measure" hidden>
+  <b id="ms-total">0 m</b> <span id="ms-leg" class="muted"></span>
+  <div class="muted" id="ms-help">Click to add points · double-click or Esc to finish</div>
+  <div class="ms-btns"><button id="ms-undo">Undo</button><button id="ms-clear">Clear</button></div>
+</div>
 <div id="ctxmenu" hidden>
   <div id="ctx-pos" class="muted"></div>
+  <button id="ctx-measure">Measure from here</button>
+  <button id="ctx-measure-clear" hidden>Clear measurement</button>
   <button id="ctx-home">Tracker is here (set HOME)</button>
   <button id="ctx-cancel">Cancel</button>
 </div>
