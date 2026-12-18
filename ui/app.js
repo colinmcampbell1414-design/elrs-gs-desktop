@@ -395,7 +395,8 @@ function tpUpdate() {
     const t = S.trk || {}, why = reasons().motor || (!t.home ? "Set HOME first" : !(t.north && isNum(t.front_az)) ? "Set NORTH first" : null);
     if (why) { text += ` · not aiming: ${why}`; warn = true; }
     else {
-      const pan = (((a.az - t.front_az) % 360) + 360) % 360, tilt = Math.max(0, Math.min(90, a.el));
+      // the Pi takes MANUAL pan as a compass bearing once NORTH is set (front_az is where the box points now)
+      const pan = ((a.az % 360) + 360) % 360, tilt = Math.max(0, Math.min(90, a.el));
       const moved = !TP.aimAt || Math.abs(((pan - TP.aimAt[0] + 540) % 360) - 180) >= 0.5 || Math.abs(tilt - TP.aimAt[1]) >= 0.5;
       if (moved && now - TP.aimT >= 250) {      // at most 4 commands a second, only when the aim changes
         send({ cmd: "trk", op: "manual", pan: +pan.toFixed(1), tilt: +tilt.toFixed(1) });
@@ -417,7 +418,13 @@ function tpCenterFor(ll) {
   return L.latLng(la, lo);
 }
 $("tp-orbit").onchange = () => { if (TP.ll) { TP.ang = 0; TP.center = tpCenterFor(TP.ll); } TP.aimAt = null; };
-$("tp-aim").onchange = () => { TP.aimAt = null; tpUpdate(); };
+$("tp-aim").onchange = () => { TP.aimAt = null; TP.aimSince = performance.now(); tpUpdate(); };
+// aiming must never fight AUTO or the user's own commands
+function tpStopAim(why) {
+  if (!$("tp-aim").checked) return;
+  $("tp-aim").checked = false;
+  logEvent({ ev: "app", text: `Test plane: stopped aiming the tracker (${why})`, level: "info" });
+}
 $("ms-undo").onclick = () => { MS.pts.pop(); if (!MS.pts.length) msClear(); else msDraw(); };
 $("ms-clear").onclick = msClear;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MS.active) msFinish(); });
@@ -466,6 +473,9 @@ function updateFlight(st) {
 // ---------- tracker
 function chip(id, cls, text) { const el = $(id); el.className = "chip " + cls; el.textContent = text; }
 function updateTracker(t) {
+  // the Pi left MANUAL by itself (or someone pressed AUTO elsewhere): stop aiming the test plane
+  if (t.mode && t.mode !== "manual" && S.trk && S.trk.mode === "manual" && typeof TP !== "undefined" && TP.aimSince && performance.now() - TP.aimSince > 1500)
+    tpStopAim(`tracker went to ${t.mode.toUpperCase()}`);
   const hk = t.home ? `${t.home.lat},${t.home.lon}` : "";
   const homeMoved = hk !== S.homeKey;
   S.trk = t; S.homeKey = hk;
@@ -478,8 +488,7 @@ function updateTracker(t) {
   $("trk-why").textContent = t.err ? `Error: ${t.err}` : t.why || (known ? "" : "–");
   $("trk-why").classList.toggle("err", !!t.err);
   setText("v-az", isNum(t.az) ? `${t.az.toFixed(0)}° · ${fmt(t.el, 0, "°")} up · ${fmtDist(t.dist)}` : "–");
-  setText("v-pan", [isNum(t.front_az) && t.north ? `front ${t.front_az.toFixed(0)}°` : "",
-    isNum(t.pan_deg) ? `pan ${t.pan_deg.toFixed(0)}°` : "", isNum(t.tilt_deg) ? `tilt ${t.tilt_deg.toFixed(0)}°` : ""]
+  setText("v-pan", [isNum(t.front_az) && t.north ? `pointing ${t.front_az.toFixed(0)}°` : isNum(t.pan_deg) ? `pan ${t.pan_deg.toFixed(0)}°` : "", isNum(t.tilt_deg) ? `tilt ${t.tilt_deg.toFixed(0)}°` : ""]
     .filter(Boolean).join(" · ") || "–");
   drawCompass(t);
   if (t.plate && $("plate").value !== t.plate && document.activeElement !== $("plate")) {
@@ -494,9 +503,9 @@ function show(el, on, transform) {
 }
 function drawCompass(t) {
   const front = isNum(t.front_az) && t.north;
-  show($("cmp-front"), front, `rotate(${t.front_az})`);
+  show($("cmp-front"), false);   // front_az is where the box points: the box arrow shows it
   // without NORTH the box is drawn from its own front (front at the top), so bench moves still show
-  show($("cmp-box"), isNum(t.pan_deg), `rotate(${(front ? t.front_az : 0) + (t.pan_deg || 0)})`);
+  show($("cmp-box"), front || isNum(t.pan_deg), `rotate(${front ? t.front_az : t.pan_deg || 0})`);
   show($("cmp-plane"), isNum(t.az), `rotate(${t.az})`);
   show($("tg-box"), isNum(t.tilt_deg), `rotate(${-Math.max(0, Math.min(90, t.tilt_deg || 0))})`);
   show($("tg-plane"), isNum(t.el), `rotate(${-Math.max(-5, Math.min(90, t.el || 0))})`);
@@ -547,12 +556,14 @@ function updateButtons() {
 for (const b of document.querySelectorAll("[data-op]")) {
   b.onclick = () => {
     const op = b.dataset.op, c = { cmd: "trk", op };
+    tpStopAim(`${op.toUpperCase()} pressed`);
     if (op === "manual") { c.pan = isNum(S.trk.pan_deg) ? S.trk.pan_deg : 0; c.tilt = isNum(S.trk.tilt_deg) ? S.trk.tilt_deg : 0; }
     send(c);
   };
 }
 function jog(dx, dy, step) {
   if (reasons().jog) return;
+  tpStopAim("jog");
   send({ cmd: "trk", op: "jog", pan: dx * step, tilt: dy * step });
 }
 for (const b of document.querySelectorAll("[data-jog]")) {

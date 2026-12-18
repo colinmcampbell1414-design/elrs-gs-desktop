@@ -110,7 +110,7 @@ class Sim:
         self.board = True
         self.mode = "idle"          # idle | auto | manual (test is shown while it runs)
         self.north = False
-        self.front_az: float | None = None
+        self.front_az: float | None = None   # compass bearing of the box at pan 0 (set by NORTH)
         self.home: dict | None = None
         self.plate = "elrs"
         self.pan = 0.0              # degrees from the box's front, clockwise (where the box is)
@@ -162,16 +162,17 @@ class Sim:
         pf = self.plane_fix(t)
         try:
             if op == "north":
-                self.north, self.front_az = True, 0.0
+                self.north, self.front_az = True, (-self.pan) % 360.0     # pointing north now
                 return [_ev("NORTH set: the box's front faces north")]
             if op == "north_from_plane":
                 if not self.home:
                     return [_ev("Set HOME first, then point the box's front at the plane", "warn")]
                 if not pf:
                     return [_ev("No plane GPS fix yet", "warn")]
-                self.front_az = geo.bearing(self.home["lat"], self.home["lon"], pf["lat"], pf["lon"])
+                brg = geo.bearing(self.home["lat"], self.home["lon"], pf["lat"], pf["lon"])
+                self.front_az = (brg - self.pan) % 360.0                     # pointing at the plane now
                 self.north = True
-                return [_ev(f"NORTH from the plane: the front faces {self.front_az:.0f}°")]
+                return [_ev(f"NORTH from the plane: the front faces {brg:.0f}°")]
             if op == "home":
                 if not pf:
                     return [_ev("Can't set HOME: no plane GPS fix yet", "warn")]
@@ -196,7 +197,8 @@ class Sim:
                 self.mode = "auto"
                 return [_ev("AUTO: tracking the plane")]
             if op == "manual":
-                pan = _num(cmd.get("pan", self.pan_t), "pan") % 360.0
+                # like the real Pi: with NORTH set, pan is a compass bearing to point at
+                pan = (_num(cmd.get("pan", self.pan_t), "pan") - (self.front_az or 0.0)) % 360.0
                 tilt = min(90.0, max(0.0, _num(cmd.get("tilt", self.tilt_t), "tilt")))
                 self.mode, self.pan_t, self.tilt_t = "manual", pan, tilt
                 return [_ev(f"MANUAL: pan {pan:.0f}°, tilt {tilt:.0f}°")]
@@ -245,8 +247,9 @@ class Sim:
         elif testing:
             why = "Direction test running"
         elif self.mode == "manual":
-            why = (f"Manual: moving to pan {self.pan_t:.0f}°, tilt {self.tilt_t:.0f}°" if moving
-                   else f"Manual: pan {self.pan:.0f}°, tilt {self.tilt:.0f}°")
+            off = (self.front_az or 0.0) if self.north else 0.0
+            why = (f"Manual: moving to pan {(self.pan_t + off) % 360:.0f}°, tilt {self.tilt_t:.0f}°" if moving
+                   else f"Manual: pan {(self.pan + off) % 360:.0f}°, tilt {self.tilt:.0f}°")
         elif not self.north:
             why = "Waiting for NORTH"
         elif not self.home:
@@ -259,7 +262,9 @@ class Sim:
         rnd = lambda v, d=1: None if v is None else round(v, d)
         return {"on": True, "board": self.board, "err": None, "mode": "test" if testing else self.mode,
                 "why": why, "tilt": True, "plate": self.plate, "side": "front", "north": self.north,
-                "tilt_ready": True, "home": self.home, "front_az": rnd(self.front_az),
+                "tilt_ready": True, "home": self.home,
+                # like the real Pi: front_az is where the box points now (compass), once NORTH is set
+                "front_az": rnd((self.front_az + self.pan) % 360.0) if self.north and self.front_az is not None else None,
                 "pan_deg": round(self.pan, 1), "tilt_deg": round(self.tilt, 1),
                 "az": rnd(az), "el": rnd(el), "dist": rnd(dist, 0)}
 

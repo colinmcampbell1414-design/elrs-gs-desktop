@@ -140,12 +140,12 @@ class MotorTest:
         while True:
             pos = self.get_pos()
             secs = self.clock() - t0
-            if pos is not None and pan_error(pos[0], pan) <= self.tol and abs(pos[1] - tilt) <= self.tol:
-                return {"ok": True, "secs": round(secs, 2), "at": [round(pos[0], 1), round(pos[1], 1)]}
+            if pos is not None and pan_error(pos[0], pan) <= self.tol and (pos[1] is None or abs(pos[1] - tilt) <= self.tol):
+                return {"ok": True, "secs": round(secs, 2), "at": [round(pos[0], 1), None if pos[1] is None else round(pos[1], 1)]}
             if pos is None and secs >= self.blind_wait:
                 return {"ok": None, "secs": round(secs, 2), "at": None}
             if secs >= self.timeout:
                 return {"ok": False, "secs": round(secs, 2),
-                        "at": None if pos is None else [round(pos[0], 1), round(pos[1], 1)]}
+                        "at": None if pos is None else [round(pos[0], 1), None if pos[1] is None else round(pos[1], 1)]}
             if self._stop.wait(POLL):
                 return None

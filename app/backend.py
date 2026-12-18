@@ -401,9 +401,13 @@ class Backend:
         if not st or time.monotonic() - t > 2.0:
             return None
         trk = st.get("trk") or {}
-        p, tl = trk.get("pan_deg"), trk.get("tilt_deg")
-        ok = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (p, tl))
-        return (float(p), float(tl)) if ok else None
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        # with NORTH set the Pi's front_az is where the box points (compass), the same frame as MANUAL pan
+        p = trk.get("front_az") if trk.get("north") and num(trk.get("front_az")) else trk.get("pan_deg")
+        tl = trk.get("tilt_deg")
+        if not num(p):
+            return None
+        return (float(p), float(tl) if num(tl) else None)     # tilt None: the box has no tilt feedback
 
     def _app_motor_test(self, ws, msg):
         with self.lock:
