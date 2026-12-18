@@ -74,7 +74,7 @@ function handleApp(m) {
 }
 
 function handleEvent(m) {
-  if (m.ev === "hello") { if (m.ver) $("ver").textContent = `Pi ${m.ver}`; return; }
+  if (m.ev === "hello") { if (m.ver) { $("ver").textContent = `Pi ${m.ver}`; setSim(m.ver); } return; }
   if (m.ev === "trk_hello") { fillPlates(m.plates); return; }
   if (m.ev === "modes") { $("inav-note").hidden = false; return; }
   logEvent(m);
@@ -245,7 +245,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx();
 function handleStatus(st, fromSnapshot) {
   S.status = st;
   if (!S.replay && !fromSnapshot) S.lastRx = Date.now();
-  if (st.ver) $("ver").textContent = `Pi ${st.ver}`;
+  if (st.ver) { $("ver").textContent = `Pi ${st.ver}`; setSim(st.ver); }
   updateFlight(st);
   updateHealth(st);
   updateTracker(st.trk || {});
@@ -478,6 +478,9 @@ function showExported(m) {
     (m.fmt === "kml" ? ' <span class="muted">(opens in Google Earth if it is installed)</span>' : "");
   $("sess-open-file").onclick = () => send({ app: "open", what: "file", file: m.name });
 }
+
+// a big banner when the data comes from tools/fake_pi, so simulated flights can't be mistaken for real ones
+function setSim(ver) { $("simbar").hidden = !/fake/i.test(String(ver)); }
 
 // ---------- what the Pi hears: radio in, TX module, plane telemetry
 function updateHealth(st) {

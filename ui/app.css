@@ -8,6 +8,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 body { display: flex; flex-direction: column; overflow: hidden; }
 button, select, input { font: inherit; color: var(--text); background: #26313c; border: 1px solid var(--line); border-radius: 4px; padding: 4px 9px; }
 button { cursor: pointer; }
+#simbar { background: repeating-linear-gradient(45deg, #8a5a00, #8a5a00 14px, #6e4800 14px, #6e4800 28px); color: #fff; font-weight: 700; text-align: center; padding: 5px; letter-spacing: .03em; }
 button:hover:not(:disabled) { background: #31404e; }
 button:disabled, select:disabled { opacity: .45; cursor: not-allowed; }
 .muted { color: var(--muted); }
