@@ -10,30 +10,20 @@ from tests.test_fake_pi import make, texts
 from tools.fake_pi import FakePi, Sim
 
 
-def test_hotspot_on_off_armed_and_auto_off():
+def test_hotspot_is_on_from_boot_and_stays_on_while_armed():
     sim, clock = make()
-    assert sim.status()["wifi"] == {"on": False, "mode": "hotspot", "connected": False, "ssid": None, "ip": None,
-                                    "clients": 0, "auto_off_s": None}
-    ev = sim.wifi_op({"on": True})[0]
-    assert ev["ev"] == "wifi" and ev["level"] == "warn" and ev["ip"] == "192.168.4.1" and '"ELRS-GS"' in ev["text"]
-    clock.t = 1
     assert sim.status()["wifi"]["on"] and not sim.status()["wifi"]["connected"]
     clock.t = 10
+    sim.armed = True
     w = sim.status()["wifi"]
-    assert w["connected"] and w["ssid"] == "ELRS-GS" and w["clients"] == 1 and w["auto_off_s"] == 1790
+    assert w["on"] and w["connected"] and w["ssid"] == "ELRS-GS" and w["clients"] == 1 and "auto_off_s" not in w
+    clock.t = 4000
+    assert sim.status()["wifi"]["on"] and not sim.pending
     assert sim.wifi_op({"on": False})[0]["text"] == "Wi-Fi off (from the app)"
-    sim.armed = True
-    assert sim.wifi_op({"on": True})[0] == {"ev": "wifi", "on": False, "text": "Wi-Fi not turned on: the plane is armed", "level": "error"}
-    assert sim.status()["ppm"]["ch"][4] == 1800
-    sim.armed = False
-    sim.wifi_op({"on": True})
-    sim.armed = True
-    sim.status()
-    assert sim.pending[-1]["text"].startswith("Wi-Fi off (plane armed")
-    sim.armed, sim.pending = False, []
-    sim.wifi_op({"on": True})
-    clock.t += 1801
-    assert not sim.status()["wifi"]["on"] and sim.pending[-1]["text"] == "Wi-Fi off (auto-off after 30 min)"
+    clock.t = 9000
+    assert not sim.status()["wifi"]["on"]
+    ev = sim.wifi_op({"on": True})[0]
+    assert ev["level"] == "warn" and ev["ip"] == "192.168.4.1"
 
 
 def test_names_are_checked():
@@ -83,6 +73,8 @@ def test_update_through_the_app_and_bluetooth_comes_back(tmp_path):
     c = Client(bridge.port, origin=f"http://127.0.0.1:{bridge.port}")
     try:
         c.until(is_status)
+        c.send({"cmd": "wifi", "on": False})      # it is on from boot
+        assert c.until(lambda m: m.get("ev") == "wifi")["on"] is False
         c.send({"cmd": "wifi", "on": True})
         assert c.until(lambda m: m.get("ev") == "wifi")["level"] == "warn"
         c.until(lambda m: is_status(m) and m["wifi"]["connected"], timeout=8)

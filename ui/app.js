@@ -128,7 +128,7 @@ function setLink(l) {
   $("conn-text").title = text;
   if (l.state !== "connected") {
     S.lastRx = 0;
-    if (S.status && S.status.cam) S.status.cam.pan = 0;   // no heartbeat for an old pan after a reconnect
+    if (S.status && S.status.cam) S.status.cam = { ...S.status.cam, pan: 0, us: null };   // no heartbeat for an old pan after a reconnect
   }
   updateCam(S.status || {});
   updateButtons();
@@ -560,131 +560,72 @@ function altitudes(st) {
   return { agl, ahl, why };
 }
 
-// ---------- camera pan. The Pi re-centres 5 s after it last heard from us, so "keep" is only ever
-// sent live, from here: if this window dies or freezes, the heartbeat stops with it.
-const CAM = { sentAt: 0, timer: 0, dragging: false, ignoreDrag: false, centering: false, keepAt: 0 };
-const camLive = () => !baseReason() && !!(S.status && S.status.cam);
+// ---------- camera pan: the rules are in cam.js. "keep" is only ever sent live from this page, so if the
+// window dies or freezes the heartbeat stops with it and the Pi centres the camera 5 s later.
+const CAM = new CamControl((c) => {
+  if (c.keep) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(c)); } else send(c);
+});
 function updateCam(st) {
-  const c = st.cam;
-  if (!c) {      // still shown, so it's clear why the camera can't be moved
-    clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false;
-    for (const id of ["cam-pan", "cam-right", "cam-left", "cam-center"]) $(id).disabled = true;
-    $("cam-pan").value = "0";
-    setText("cam-ch", ""); setText("cam-val", "–"); setText("cam-us", "");
-    setText("cam-why", baseReason() || (st.src === "crsf" ? "Raw CRSF mode only listens: connect in ELRS-GS mode to move the camera."
-      : st.up === undefined ? "Waiting for the Pi…" : "This Pi has no camera control: its program needs the camera update, or it is turned off in config.ini."));
-    camDraw();
-    return;
-  }
-  const pan = isNum(c.pan) ? c.pan : 0, off = !!baseReason() || !c.ready;
-  if (pan === 0) CAM.centering = false;
+  const c = st.cam, live = !baseReason();
+  $("cam").hidden = !c;
+  setText("cam-note", live && !c && st.up !== undefined && st.src !== "crsf" ? "No camera pan: the program on this Pi doesn't have it yet." : "");
+  CAM.status(c, live);
+  if (!c) return;
+  const shown = live || S.replay;
+  if (S.replay) CAM.value = isNum(c.pan) ? c.pan : 0;
   setText("cam-ch", isNum(c.ch) ? `CH${c.ch}` : "");
-  setText("cam-val", pan === 0 ? "Centred" : Math.abs(pan) >= 100 ? "180° (back)" : `${Math.abs(pan * CAM_DEG).toFixed(0)}° ${pan > 0 ? "right" : "left"}`);
-  setText("cam-us", isNum(c.us) ? `${c.us} µs` : "");
-  setText("cam-why", c.ready ? "" : c.why || "Not ready");
-  for (const id of ["cam-pan", "cam-right", "cam-left"]) $(id).disabled = off;
-  $("cam-center").disabled = !!baseReason();
-  if (off) { clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false; }
-  if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-pan").value = String(pan);
+  setText("cam-us", shown && isNum(c.us) ? `${c.us} µs` : "");
+  setText("cam-why", !shown ? "Not connected" : c.ready ? "" : c.why || "Not ready");
   camDraw();
 }
-// the dial: pan -100..100 is one full turn, so -100 (1000 us) and 100 (2000 us) are the same place, at the
-// back, and the dial spins on through it. Dragging turns it by how far you spin, so grabbing never makes it jump
-const CAM_DEG = 1.8;
-const camWrap = (v) => (v > 100 ? v - 200 : v < -100 ? v + 200 : v);
 function camDraw() {
-  $("cam-knob").setAttribute("transform", `rotate(${+$("cam-pan").value * CAM_DEG})`);
-  $("cam-dial").classList.toggle("off", $("cam-pan").disabled);
+  const c = (S.status || {}).cam, shown = !!c && (!baseReason() || !!S.replay);
+  $("cam-pan").value = String(CAM.value);
+  for (const id of ["cam-pan", "cam-right", "cam-left"]) $(id).disabled = !CAM.canMove;
+  $("cam-center").disabled = !CAM.cam;
+  setText("cam-val", shown ? camText(CAM.value) : "–");
+  $("cam-knob").setAttribute("transform", `rotate(${CAM.value * CAM_DEG})`);
+  $("cam-knob").style.display = shown ? "" : "none";
+  $("cam-dial").classList.toggle("off", !CAM.canMove);
 }
-{
-  const dial = $("cam-dial"), inp = $("cam-pan");
-  let id = null, last = 0, at = 0;   // pointer, its last angle, the dial's exact angle
+$("cam-pan").addEventListener("input", () => { CAM.input(+$("cam-pan").value); camDraw(); });
+$("cam-pan").addEventListener("change", () => { CAM.release(); camDraw(); });
+// "change" doesn't fire when the slider ends where it began
+for (const ev of ["pointerup", "pointercancel"]) window.addEventListener(ev, () => setTimeout(() => { CAM.release(); camDraw(); }));
+{ // the dial can be spun too: it turns by how far you spin, so grabbing never makes it jump, and stops at 180
+  const dial = $("cam-dial");
+  let id = null, last = 0, at = 0;
   const angle = (e) => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientX - r.left - r.width / 2, r.top + r.height / 2 - e.clientY) * 180 / Math.PI; };
   dial.addEventListener("pointerdown", (e) => {
-    if (inp.disabled || e.button !== 0 || id !== null) return;
+    if (!CAM.canMove || e.button !== 0) return;
     e.preventDefault();
-    inp.focus({ preventScroll: true });
-    id = e.pointerId; dial.setPointerCapture(id); dial.classList.add("spin");
-    last = angle(e); at = +inp.value * CAM_DEG; CAM.dragging = true;
+    id = e.pointerId; dial.setPointerCapture(id);
+    last = angle(e); at = CAM.value * CAM_DEG;
   });
   dial.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== id || inp.disabled || !CAM.dragging || CAM.ignoreDrag) return;
-    const a = angle(e), d = ((a - last + 540) % 360) - 180;      // the short way round
-    last = a;
-    at += d;
-    if (at > 180) at -= 360; else if (at < -180) at += 360;      // through the back: 2000 us <-> 1000 us
-    const v = String(Math.round(at / CAM_DEG));
-    if (v === inp.value) return;
-    inp.value = v;
-    inp.dispatchEvent(new Event("input"));
-  });
-  const drop = (e) => {
     if (e.pointerId !== id) return;
-    id = null; dial.classList.remove("spin");
-    if (CAM.dragging) inp.dispatchEvent(new Event("change"));
-  };
-  inp.addEventListener("keydown", (e) => {     // arrow keys go through the back too
-    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key], v = +inp.value + d;
-    if (!d || Math.abs(v) <= 100) return;
-    e.preventDefault();
-    inp.value = String(camWrap(v));
-    inp.dispatchEvent(new Event("input"));
-    inp.dispatchEvent(new Event("change"));
+    const a = angle(e), d = ((a - last + 540) % 360) - 180;
+    last = a;
+    at = Math.max(-180, Math.min(180, at + d));
+    if (Math.round(at / CAM_DEG) === CAM.value) return;
+    CAM.input(at / CAM_DEG);
+    camDraw();
   });
-  dial.addEventListener("pointerup", drop);
-  dial.addEventListener("pointercancel", drop);
+  for (const ev of ["pointerup", "pointercancel"]) dial.addEventListener(ev, () => { id = null; });
 }
-function camSendPan() {
-  clearTimeout(CAM.timer); CAM.timer = 0;
-  if (!camLive() || !S.status.cam.ready) return;
-  CAM.sentAt = Date.now(); CAM.centering = false;
-  send({ cmd: "cam", pan: +$("cam-pan").value });
-}
-function camCenter() {
-  if (!camLive()) return;
-  clearTimeout(CAM.timer); CAM.timer = 0;     // a pan still waiting to go out must not undo this
-  CAM.ignoreDrag = CAM.dragging; CAM.centering = true; CAM.sentAt = Date.now();
-  $("cam-pan").value = "0";
-  camDraw();
-  send({ cmd: "cam", center: true });
-}
-function camNudge(d) {
-  if (!camLive() || !S.status.cam.ready) return;
-  CAM.centering = false;
-  const v = (S.status.cam.pan || 0) + d;
-  // the Pi's nudge stops at the ends: past the back, send the position instead
-  send(Math.abs(v) > 100 ? { cmd: "cam", pan: camWrap(v) } : { cmd: "cam", nudge: d });
-}
-$("cam-pan").addEventListener("input", () => {
-  if (CAM.ignoreDrag) { $("cam-pan").value = "0"; camDraw(); return; }   // centred mid-drag: let go of the slider first
-  CAM.dragging = true;
-  camDraw();
-  const wait = 100 - (Date.now() - CAM.sentAt);
-  if (wait <= 0) camSendPan();
-  else if (!CAM.timer) CAM.timer = setTimeout(camSendPan, wait);
-});
-$("cam-pan").addEventListener("change", () => {
-  if (!CAM.ignoreDrag) camSendPan();          // always send where it was let go
-  CAM.dragging = CAM.ignoreDrag = false;
-});
-window.addEventListener("pointerup", () => setTimeout(() => { CAM.ignoreDrag = false; }));   // after "change"
-$("cam-right").onclick = () => camNudge(10);
-$("cam-left").onclick = () => camNudge(-10);
-$("cam-center").onclick = camCenter;
+$("cam-right").onclick = () => CAM.nudge(10);
+$("cam-left").onclick = () => CAM.nudge(-10);
+$("cam-center").onclick = () => { CAM.center(); camDraw(); };
 document.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "c" || e.repeat || e.ctrlKey || e.altKey || e.metaKey || !S.status || !S.status.cam) return;
-  const t = e.target;
-  if (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(range|checkbox|button)$/.test(t.type))) return;
+  const act = { c: () => CAM.center(), C: () => CAM.center(), "[": () => CAM.nudge(-10), "]": () => CAM.nudge(10) }[e.key], t = e.target;
+  if (!act || e.repeat || e.ctrlKey || e.altKey || e.metaKey || !CAM.cam) return;
+  if (t.isContentEditable || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(range|checkbox|button)$/.test(t.type))) return;
   e.preventDefault();
-  camCenter();
+  act();
+  camDraw();
 });
-function camTick() {
-  if (!camLive() || CAM.centering || !S.status.cam.pan) { CAM.keepAt = 0; return; }
-  if (performance.now() - CAM.keepAt < 900) return;
-  CAM.keepAt = performance.now();
-  if (S.ws && S.ws.readyState === 1) S.ws.send('{"cmd":"cam","keep":true}');
-}
-try { new Worker("ticker.js").onmessage = camTick; } catch { setInterval(camTick, 250); }
+// the worker only keeps time (hidden windows slow page timers); the page itself decides and sends
+try { new Worker("ticker.js").onmessage = () => CAM.tick(); } catch { setInterval(() => CAM.tick(), 250); }
 
 function toast(m) {
   const el = document.createElement("div");
@@ -752,10 +693,10 @@ function reasons() {
   const noBoard = t.board === false ? "No tracker board connected" : null;
   return {
     north: base,
-    north_from_plane: base || (!t.home ? "Set HOME first" : !fix ? "No plane GPS fix yet" : null),
+    north_from_plane: base || (!t.home ? "No HOME yet: the Pi sets it when you arm with a GPS fix" : !fix ? "No plane GPS fix yet" : null),
     home: base || (!fix ? "No plane GPS fix yet: right-click the map to set HOME there" : null),
     test: base || noBoard,
-    auto: base || noBoard || (!t.north ? "Set NORTH first" : !t.home ? "Set HOME first" : null),
+    auto: base || noBoard,      // the Pi sets NORTH and HOME by itself and says what it waits for
     manual: base || noBoard,
     jog: base || noBoard,
     motor: base || noBoard,
@@ -864,7 +805,7 @@ function setReplay(r) {
     setText("rp-time", `${mmss(r.pos)} / ${mmss(r.len)}`);
     if (document.activeElement !== $("rp-speed")) $("rp-speed").value = String(r.speed);
   }
-  if (was !== !!r) updateButtons();
+  if (was !== !!r) { updateButtons(); updateCam(S.status || {}); }
 }
 $("rp-play").onclick = () => send({ app: "replay_ctl", op: S.replay && S.replay.state === "playing" ? "pause" : "play" });
 $("rp-seek").addEventListener("input", () => { S.seeking = true; });
@@ -983,23 +924,23 @@ $("raw-copy").onclick = () => {
 
 // ---------- Wi-Fi hotspot and Pi tools (update over SSH, diag.txt)
 S.wifi = null; S.ptJob = null;
-const armed = (st) => !!(st && st.ppm && Array.isArray(st.ppm.ch) && st.ppm.ch[4] > 1700);
 function updateWifi(st) {
   const w = st.wifi || null;
   S.wifi = w;
-  const b = $("wifi-btn"), isArmed = armed(st);
+  const b = $("wifi-btn");
   b.hidden = !w;
   if (!w) return;
   const left = isNum(w.auto_off_s) ? ` · off in ${mmss(w.auto_off_s)}` : "";
   const text = !w.on ? "Wi-Fi off" : !w.connected ? "Wi-Fi starting…"
     : `Wi-Fi ${w.ssid || ""} · ${w.ip || ""}${isNum(w.clients) ? ` · ${w.clients} joined` : ""}${left}`;
-  b.textContent = text;
+  b.textContent = w.connected ? "Wi-Fi on" : text;
+  b.dataset.desc ??= b.title;
+  b.title = `${text}\n${b.dataset.desc}`;
   b.className = "wifi" + (w.on ? (w.connected ? " up" : " on") : "");
-  b.disabled = !!baseReason() || (!w.on && isArmed);
-  b.title = isArmed && !w.on ? "The plane is armed: the Pi won't turn Wi-Fi on" : b.title;
+  b.disabled = !!baseReason();
   setText("pt-wifi-txt", text);
   chip("pt-wifi", w.connected ? "ok" : w.on ? "" : "bad", w.connected ? "hotspot up" : w.on ? "starting" : "Wi-Fi off");
-  $("pt-wifi-on").disabled = w.on || isArmed || !!baseReason();
+  $("pt-wifi-on").disabled = w.on || !!baseReason();
   ptButtons();
 }
 $("wifi-btn").onclick = () => send({ cmd: "wifi", on: !(S.wifi && S.wifi.on) });

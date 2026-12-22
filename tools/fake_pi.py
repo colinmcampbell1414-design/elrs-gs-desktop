@@ -76,7 +76,7 @@ def _loop_length(pts) -> float:
 
 SIM_GPS_TTL = 2.0
 CAM_KEEP_S = 5.0
-WIFI_SSID, WIFI_IP, WIFI_AUTO_OFF_S = "ELRS-GS", "192.168.4.1", 1800
+WIFI_SSID, WIFI_IP = "ELRS-GS", "192.168.4.1"
 
 
 def _angle_diff(a: float, b: float) -> float:
@@ -130,9 +130,9 @@ class Sim:
         self.cam_pan = 0
         self.cam_t = 0.0
         self.cam_why: str | None = None    # a reason it isn't ready
-        # Wi-Fi hotspot for updates (like the real Pi: off when armed, after 30 min, at boot)
+        # Wi-Fi hotspot for updates (like the real Pi: on from boot until the app turns it off)
         self.armed = False                 # CH5 > 1700 us on the real Pi
-        self.wifi_on_t: float | None = None
+        self.wifi_on_t: float | None = 0.0
         self.pending: list[dict] = []      # events raised while building a status (auto-off)
         self.test_until = 0.0
 
@@ -322,7 +322,7 @@ class Sim:
         if self.cam_pan and left <= 0:
             self.cam_pan = 0
             self.pending.append({"ev": "cam", "text": "Camera centred: the app went quiet", "level": "warn"})
-        return {"on": True, "ch": 9, "us": 1500 + 5 * self.cam_pan, "pan": self.cam_pan, "ready": not self.cam_why,
+        return {"on": True, "ch": 7, "us": 1500 + 5 * self.cam_pan, "pan": self.cam_pan, "ready": not self.cam_why,
                 "why": self.cam_why, "centers_in_s": round(left, 1) if self.cam_pan else None}
 
     # Wi-Fi hotspot
@@ -332,33 +332,20 @@ class Sim:
 
     def wifi_op(self, cmd: dict) -> list[dict]:
         t = self.now()
-        if "on" not in cmd:
+        if "on" not in cmd or bool(cmd["on"]) == (self.wifi_on_t is not None):
             return []
-        if cmd.get("on"):
-            if self.armed:
-                return [self._wifi_ev("Wi-Fi not turned on: the plane is armed", "error")]
-            if self.wifi_on_t is None:
-                self.wifi_on_t = t
-                return [self._wifi_ev(f'Wi-Fi hotspot on (from the app): join "{WIFI_SSID}" (5 GHz ch 36), Pi at {WIFI_IP}',
-                                      "warn", ssid=WIFI_SSID, ip=WIFI_IP)]
-            return []
-        if self.wifi_on_t is not None:
-            self.wifi_on_t = None
-            return [self._wifi_ev("Wi-Fi off (from the app)")]
-        return []
+        if cmd["on"]:
+            self.wifi_on_t = t
+            return [self._wifi_ev(f'Wi-Fi hotspot on (from the app): join "{WIFI_SSID}" (5 GHz ch 36), Pi at {WIFI_IP}',
+                                  "warn", ssid=WIFI_SSID, ip=WIFI_IP)]
+        self.wifi_on_t = None
+        return [self._wifi_ev("Wi-Fi off (from the app)")]
 
     def wifi_status(self, t: float) -> dict:
-        if self.wifi_on_t is not None and self.armed:
-            self.wifi_on_t = None
-            self.pending.append(self._wifi_ev("Wi-Fi off (plane armed - keeps the radio quiet in flight)"))
-        if self.wifi_on_t is not None and t - self.wifi_on_t >= WIFI_AUTO_OFF_S:
-            self.wifi_on_t = None
-            self.pending.append(self._wifi_ev("Wi-Fi off (auto-off after 30 min)"))
         on = self.wifi_on_t is not None
         up = on and t - self.wifi_on_t >= 3.0          # the hotspot takes a few seconds to start
         return {"on": on, "mode": "hotspot", "connected": up, "ssid": WIFI_SSID if up else None,
-                "ip": WIFI_IP if up else None, "clients": (1 if t - self.wifi_on_t >= 6.0 else 0) if up else 0,
-                "auto_off_s": round(WIFI_AUTO_OFF_S - (t - self.wifi_on_t)) if on else None}
+                "ip": WIFI_IP if up else None, "clients": (1 if t - self.wifi_on_t >= 6.0 else 0) if up else 0}
 
     def status(self) -> dict:
         t = self.now()

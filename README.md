@@ -50,16 +50,18 @@ at once (the motor test and Go/Park send it), the pan range/wrap of the real box
 
 ## Camera pan
 
-The card is greyed out, with the reason, until the Pi's status has `cam`. Grab the dial and spin it (clockwise is right).
-Pan -100..100 is one full turn: 1000 µs and 2000 µs are the same direction (the back), and the dial spins through it. While the pan isn't 0 the window sends
-`{"cmd":"cam","keep":true}` every second. The backend never sends it by itself and drops one that waited over
-1 s, so if the window closes or freezes the Pi centres the camera 5 s later. **C** centres at once.
+The card shows when the Pi's status has `cam`; without it the Flight panel says the Pi doesn't have camera pan.
+Pan -100..100 is 180° left to 180° right of the nose. The servo has no position feedback, so the card shows the
+commanded angle, and it turns the long way between the two ends, so the slider and dial stop there.
+Keys: **C** centre, **[** left, **]** right. The rules are in `ui/cam.js`, tested by `tests/test_cam_ui.py` (needs node).
+While the pan isn't 0 the window sends `{"cmd":"cam","keep":true}` every second. The backend never sends it by
+itself and drops one that waited over 1 s, so if the window closes or freezes the Pi centres the camera 5 s later.
 
 ## Updating the Pi over its hotspot (Pi tools)
 
-1. **Wi-Fi** (connection bar) turns on the Pi's own hotspot, ELRS-GS, with the Pi at 192.168.4.1. It never joins
-   your home Wi-Fi. The Pi turns it off when the plane is armed, after 30 min, and at every reboot. It's
-   a 2.4/5 GHz radio next to the ELRS antenna, so turn it off when you're done.
+1. The Pi's own hotspot, ELRS-GS (Pi at 192.168.4.1), starts at boot and stays on, also while armed. It never
+   joins your home Wi-Fi. **Wi-Fi** (connection bar) turns it off until you turn it on again or the Pi reboots.
+   It's a 2.4/5 GHz radio next to the ELRS antenna, so consider turning it off to fly.
 2. **Pi tools → Join ELRS-GS on this PC.** The first time, Windows asks for the hotspot password from the
    Pi's `config.ini`. The app never stores it. This PC has no internet while it's joined.
 3. **Set up SSH key** (once). The app makes its own key in `%APPDATA%\ELRS-GS\ssh`, then opens a window
@@ -96,7 +98,7 @@ with an unknown-op error. "Aim with MANUAL" works today but bypasses the Pi's AU
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 100 tests
+.\.venv\Scripts\python -m pytest                                  # 101 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it
