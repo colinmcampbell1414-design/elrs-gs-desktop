@@ -148,8 +148,17 @@ dialog progress { width: 100%; }
 .follow.on { background: var(--plane); color: #000; }
 
 #cam[hidden] { display: none; }
-.cam-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
-#cam-pan { flex: 1; min-width: 0; margin: 0; }
+.cam-row { display: flex; gap: 14px; align-items: center; justify-content: center; margin: 6px 0; }
+#cam-dial { position: relative; width: 150px; height: 150px; border-radius: 50%; cursor: grab; touch-action: none; user-select: none; }
+#cam-dial.spin { cursor: grabbing; }
+#cam-dial.off { cursor: not-allowed; opacity: .4; }
+#cam-dial:focus-within .knob { stroke: #4fc3f7; }
+#cam-dial .knob { fill: #2a3540; stroke: #55636f; stroke-width: 3; }
+#cam-dial .ticks line { stroke: var(--muted); stroke-width: 2; }
+#cam-dial .grip line { stroke: #55636f; stroke-width: 5; stroke-linecap: round; }
+#cam-dial .mark { stroke: #4fc3f7; stroke-width: 8; stroke-linecap: round; }
+#cam-dial text { fill: var(--muted); font-size: 16px; text-anchor: middle; }
+#cam-pan { position: absolute; left: 50%; top: 50%; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }   /* holds the value and the keyboard focus */
 .cam-row button { width: 44px; height: 36px; font-size: 16px; }
 .cam-read b { font-size: 20px; }
 .cam-center { width: 100%; height: 48px; font-size: 18px; font-weight: 700; background: #1d5f8a; border-color: #4fc3f7; color: #fff; }

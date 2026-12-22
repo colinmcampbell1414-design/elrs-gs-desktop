@@ -577,6 +577,42 @@ function updateCam(st) {
   $("cam-center").disabled = !!baseReason();
   if (off) { clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false; }
   if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-pan").value = String(pan);
+  camDraw();
+}
+// the dial: pan -100..100 is -135..135 degrees. Dragging turns it by how far you spin, so grabbing never makes it jump
+const CAM_DEG = 1.35;
+function camDraw() {
+  $("cam-knob").setAttribute("transform", `rotate(${+$("cam-pan").value * CAM_DEG})`);
+  $("cam-dial").classList.toggle("off", $("cam-pan").disabled);
+}
+{
+  const dial = $("cam-dial"), inp = $("cam-pan");
+  let id = null, last = 0, at = 0;   // pointer, its last angle, the dial's exact angle
+  const angle = (e) => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientX - r.left - r.width / 2, r.top + r.height / 2 - e.clientY) * 180 / Math.PI; };
+  dial.addEventListener("pointerdown", (e) => {
+    if (inp.disabled || e.button !== 0 || id !== null) return;
+    e.preventDefault();
+    inp.focus({ preventScroll: true });
+    id = e.pointerId; dial.setPointerCapture(id); dial.classList.add("spin");
+    last = angle(e); at = +inp.value * CAM_DEG; CAM.dragging = true;
+  });
+  dial.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== id || inp.disabled || !CAM.dragging || CAM.ignoreDrag) return;
+    const a = angle(e), d = ((a - last + 540) % 360) - 180;      // the short way round
+    last = a;
+    at = Math.max(-135, Math.min(135, at + d));                  // stops at the ends
+    const v = String(Math.round(at / CAM_DEG));
+    if (v === inp.value) return;
+    inp.value = v;
+    inp.dispatchEvent(new Event("input"));
+  });
+  const drop = (e) => {
+    if (e.pointerId !== id) return;
+    id = null; dial.classList.remove("spin");
+    if (CAM.dragging) inp.dispatchEvent(new Event("change"));
+  };
+  dial.addEventListener("pointerup", drop);
+  dial.addEventListener("pointercancel", drop);
 }
 function camSendPan() {
   clearTimeout(CAM.timer); CAM.timer = 0;
@@ -589,6 +625,7 @@ function camCenter() {
   clearTimeout(CAM.timer); CAM.timer = 0;     // a pan still waiting to go out must not undo this
   CAM.ignoreDrag = CAM.dragging; CAM.centering = true; CAM.sentAt = Date.now();
   $("cam-pan").value = "0";
+  camDraw();
   send({ cmd: "cam", center: true });
 }
 function camNudge(d) {
@@ -597,8 +634,9 @@ function camNudge(d) {
   send({ cmd: "cam", nudge: d });
 }
 $("cam-pan").addEventListener("input", () => {
-  if (CAM.ignoreDrag) { $("cam-pan").value = "0"; return; }   // centred mid-drag: let go of the slider first
+  if (CAM.ignoreDrag) { $("cam-pan").value = "0"; camDraw(); return; }   // centred mid-drag: let go of the slider first
   CAM.dragging = true;
+  camDraw();
   const wait = 100 - (Date.now() - CAM.sentAt);
   if (wait <= 0) camSendPan();
   else if (!CAM.timer) CAM.timer = setTimeout(camSendPan, wait);
