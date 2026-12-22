@@ -25,13 +25,13 @@ from app.motortest import MotorTest
 from app.pitools import DEFAULT_HOST, FakePiTools, PiTools, check_host, check_rel_path
 from app.link import Link, all_com_ports, bluetooth_com_ports, paired_devices, parse_target
 from app.recorder import Player, Recorder, list_sessions, load_session
-from app.tiles import SOURCES, TileCache, TileJob, count_tiles, validate_area
+from app.tiles import MAP_SOURCES, TERRAIN_ZOOM, TileCache, TileJob, count_tiles, terrain_tiles, validate_area
 from app.ws import Closed
 
 NAMED_EVENTS = ("hello", "trk_hello", "modes")
 SAFE_NAME = re.compile(r"[\w\-. ]{1,120}\.(jsonl|gpx|kml|csv)")
 SETTABLE = {
-    "map_source": lambda v: v in SOURCES,
+    "map_source": lambda v: v in MAP_SOURCES,
     "recording": lambda v: isinstance(v, bool),
     "units": lambda v: v == "metric",
 }
@@ -355,8 +355,11 @@ class Backend:
     def _app_tiles_estimate(self, ws, msg):
         src, bbox, zmin, zmax = self._area(msg)
         problem = validate_area(src, bbox, zmin, zmax)
-        total = count_tiles(bbox, zmin, zmax) if src in SOURCES else 0
+        total = count_tiles(bbox, zmin, zmax) if src in MAP_SOURCES else 0
         cached = self.tiles.count_cached(src, bbox, zmin, zmax) if not problem else None
+        if problem is None and terrain_tiles(bbox):      # ground elevation comes along, for AGL
+            total += terrain_tiles(bbox)
+            cached += self.tiles.count_cached("terrain", bbox, TERRAIN_ZOOM, TERRAIN_ZOOM)
         self._reply(ws, {"app_ev": "tiles_estimate", "src": src, "total": total, "cached": cached,
                          "ok": problem is None, "problem": problem})
 
@@ -366,7 +369,7 @@ class Backend:
             if self.tile_job and self.tile_job.state == "running":
                 raise ValueError("a download is already running")
             self.tile_job = TileJob(self.tiles, src, bbox, zmin, zmax,
-                                    lambda info: self._broadcast({"app_ev": "tiles", **info}))
+                                    lambda info: self._broadcast({"app_ev": "tiles", **info}), terrain=True)
         self.tile_job.start()
 
     def _app_tiles_cancel(self, ws, msg):

@@ -161,7 +161,7 @@ def test_queued_command_from_an_old_session_is_not_sent(pi):
     link = make_link(pi.port, rec)
     try:
         assert link.wait_connected(5)
-        link._q.put((link._session - 1, encode({"cmd": "trk", "op": "north"})))   # left over from before
+        link._q.put((link._session - 1, encode({"cmd": "trk", "op": "north"}), None))   # left over from before
         link.send({"cmd": "trk", "op": "plate", "plate": "gopro"})
         assert wait_for(lambda: any(c.get("op") == "plate" for c in pi.received))
         time.sleep(0.2)

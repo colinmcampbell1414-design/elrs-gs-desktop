@@ -304,6 +304,9 @@ def open_transport(kind: str, arg, timeout: float = 10.0):
     raise ValueError(f"unknown transport {kind!r}")
 
 
+KEEP_MAX_AGE_S = 1.0
+
+
 def describe_cmd(cmd: dict) -> str:
     name = str(cmd.get("cmd", "?"))
     return f"{name} {cmd['op']}" if "op" in cmd else name
@@ -369,7 +372,9 @@ class Link:
         with self._lock:
             ok = self.connected
             if ok:
-                self._q.put((self._session, data))
+                # a camera "keep" means "the app is alive now": never deliver one late
+                keep = cmd.get("cmd") == "cam" and cmd.get("keep")
+                self._q.put((self._session, data, time.monotonic() + KEEP_MAX_AGE_S if keep else None))
         if not ok:
             self.stats["tx_dropped"] += 1
             self._notice(f"Not connected: {describe_cmd(cmd)} was not sent", "warn")
@@ -472,10 +477,10 @@ class Link:
     def _flush(self, t) -> None:
         while True:
             try:
-                sid, data = self._q.get_nowait()
+                sid, data, deadline = self._q.get_nowait()
             except queue.Empty:
                 return
-            if sid != self._session:
+            if sid != self._session or (deadline is not None and time.monotonic() > deadline):
                 self.stats["tx_dropped"] += 1
                 continue
             t.write(data)

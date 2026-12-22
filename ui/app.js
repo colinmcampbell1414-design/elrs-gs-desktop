@@ -85,6 +85,7 @@ function handleEvent(m) {
       TP.unsupported = true;
     }
   }
+  if (m.ev === "cam" && m.text) toast(m);
   if (m.ev === "hello") { if (m.ver) { $("ver").textContent = `Pi ${m.ver}`; setSim(m.ver); } return; }
   if (m.ev === "trk_hello") { fillPlates(m.plates); return; }
   if (m.ev === "modes") { $("inav-note").hidden = false; return; }
@@ -125,7 +126,10 @@ function setLink(l) {
   }[l.state] || l.detail || l.state;
   $("conn-text").textContent = text;
   $("conn-text").title = text;
-  if (l.state !== "connected") S.lastRx = 0;
+  if (l.state !== "connected") {
+    S.lastRx = 0;
+    if (S.status && S.status.cam) { S.status.cam.tilt = 0; updateCam(S.status); }   // no heartbeat for an old tilt after a reconnect
+  }
   updateButtons();
 }
 function setRec(r) {
@@ -196,7 +200,7 @@ function setTiles(src) {
   if (tiles) tiles.remove();
   tiles = L.tileLayer(`/tiles/${src}/{z}/{x}/{y}`, {
     maxZoom: 21, maxNativeZoom: 19,
-    attribution: src === "osm" ? "© OpenStreetMap contributors" : "Imagery © Esri",
+    attribution: src === "osm" ? "© OpenStreetMap contributors · Terrain: Mapzen" : "Imagery © Esri · Terrain: Mapzen",
   }).addTo(map);
 }
 const trackLine = L.polyline([], { color: "#ffb300", weight: 2, opacity: 0.9 }).addTo(map);
@@ -468,6 +472,7 @@ function handleStatus(st, fromSnapshot) {
   if (!S.replay && !fromSnapshot) S.lastRx = Date.now();
   if (st.ver) { $("ver").textContent = `Pi ${st.ver}`; setSim(st.ver); }
   updateFlight(st);
+  updateCam(st);
   updateHealth(st);
   updateWifi(st);
   updateTracker(st.trk || {});
@@ -476,6 +481,7 @@ function handleStatus(st, fromSnapshot) {
 function clearView() {
   S.status = null;
   updateFlight({});
+  updateCam({});
   updateHealth({});
   updateTracker({});
   updateMap({});
@@ -493,13 +499,138 @@ function updateFlight(st) {
   setText("v-bat2", [isNum(b.a) ? `${b.a.toFixed(1)} A` : "", isNum(b.mah) ? `${b.mah} mAh` : "", isNum(b.pct) ? `${b.pct}%` : ""].filter(Boolean).join(" · "));
   setText("v-sats", isNum(g.sats) ? `${g.sats} sats` : "–");
   setText("v-fix", st.gps ? (hasFix(g) ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}` : "no fix") : "");
-  setText("v-alt", isNum(ba.alt) ? `${ba.alt.toFixed(0)} m` : hasFix(g) && isNum(g.alt) ? `${g.alt.toFixed(0)} m MSL` : "–");
-  setText("v-vario", [isNum(va.v) ? `${va.v > 0 ? "+" : ""}${va.v.toFixed(1)} m/s` : "", hasFix(g) && isNum(g.alt) && isNum(ba.alt) ? `GPS ${g.alt.toFixed(0)} m MSL` : ""].filter(Boolean).join(" · "));
+  const al = altitudes(st);
+  setText("v-alt", isNum(al.agl) ? `${al.agl.toFixed(0)} m AGL` : "– AGL");
+  setText("v-ahl", isNum(al.ahl) ? `${al.ahl.toFixed(0)} m AHL` : "– AHL");
+  setText("v-vario", isNum(va.v) ? `${va.v > 0 ? "+" : ""}${va.v.toFixed(1)} m/s` : "");
+  $("c-alt").title = al.why;
   setText("v-spd", isNum(g.spd) ? `${(g.spd * 3.6).toFixed(0)} km/h` : "–");   // assumes m/s: check against the Pi
   setText("v-hdg", isNum(g.hdg) ? `${g.hdg.toFixed(0)}°` : "");
   setText("fm", fm.mode || "");
   const cells = { "c-link": st.link, "c-pwr": st.link, "c-bat": st.bat, "c-gps": st.gps, "c-alt": st.baro || st.gps, "c-spd": st.gps };
   for (const [id, grp] of Object.entries(cells)) $(id).classList.toggle("stale", !!st.up && staleGroup(grp));
+}
+
+// ---------- altitude: AGL (above the ground under the plane) and AHL (above HOME)
+// gps.alt is above sea level on the real Pi. Ground heights come from cached elevation tiles.
+const TERRAIN_Z = 14, terrain = new Map();   // "x/y" -> {data: Uint8ClampedArray | null, t: when asked}
+function terrainAt(lat, lon) {               // ground height in m above sea level, or null while unknown
+  const n = 256 * 2 ** TERRAIN_Z, r = (lat * Math.PI) / 180;
+  const px = Math.floor(((((lon + 180) % 360) + 360) % 360) / 360 * n);
+  const py = Math.floor((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n);
+  if (!(py >= 0 && py < n)) return null;
+  const x = px >> 8, y = py >> 8, key = `${x}/${y}`, tile = terrain.get(key);
+  if (!tile || (!tile.data && Date.now() - tile.t > 30000)) loadTerrain(key);   // retry a missing tile every 30 s
+  if (!tile || !tile.data) return null;
+  const i = ((py & 255) * 256 + (px & 255)) * 4, d = tile.data;
+  return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768;
+}
+async function loadTerrain(key) {
+  if (terrain.size > 60) terrain.clear();
+  const tile = { data: null, t: Date.now() };
+  terrain.set(key, tile);
+  try {
+    const res = await fetch(`/tiles/terrain/${TERRAIN_Z}/${key}`);
+    if (!res.ok) return;
+    const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const c = new OffscreenCanvas(256, 256).getContext("2d", { willReadFrequently: true });
+    c.drawImage(bmp, 0, 0);
+    tile.data = c.getImageData(0, 0, 256, 256).data;
+    if (S.status) updateFlight(S.status);
+  } catch { /* offline: tried again later */ }
+}
+function altitudes(st) {
+  const g = st.gps || {}, ba = st.baro || {}, home = (st.trk || {}).home;
+  const msl = hasFix(g) && isNum(g.alt) ? g.alt : null;
+  const ground = hasFix(g) ? terrainAt(g.lat, g.lon) : null;
+  const homeGround = home && isNum(home.lat) && isNum(home.lon) ? terrainAt(home.lat, home.lon) : null;
+  // HOME set by right-clicking the map has alt 0: use the ground height there instead
+  const homeAlt = home && isNum(home.alt) && home.alt !== 0 ? home.alt : homeGround;
+  const ahl = isNum(ba.alt) ? ba.alt : msl !== null && homeAlt !== null ? msl - homeAlt : null;
+  // from HOME's ground when possible: a constant GPS height error then cancels out
+  const agl = ground === null ? null : ahl !== null && homeGround !== null ? ahl + homeGround - ground : msl !== null ? msl - ground : null;
+  const why = [
+    "AGL: above the ground under the plane. AHL: above HOME.",
+    msl === null ? "No plane GPS fix." : `GPS ${msl.toFixed(0)} m above sea level.`,
+    ground !== null ? `Ground here ${ground.toFixed(0)} m.` : msl !== null ? "No ground elevation here yet: needs internet once, or Offline map for this area." : "",
+    ahl === null && msl !== null ? "AHL needs HOME." : "",
+    isNum(ba.alt) ? "AHL is the plane's barometer." : "",
+  ].filter(Boolean).join("\n");
+  return { agl, ahl, why };
+}
+
+// ---------- camera tilt. The Pi re-centres 5 s after it last heard from us, so "keep" is only ever
+// sent live, from here: if this window dies or freezes, the heartbeat stops with it.
+const CAM = { sentAt: 0, timer: 0, dragging: false, ignoreDrag: false, centering: false, keepAt: 0 };
+const camLive = () => !baseReason() && !!(S.status && S.status.cam);
+function updateCam(st) {
+  const c = st.cam;
+  $("cam").hidden = !c;
+  if (!c) return;
+  const tilt = isNum(c.tilt) ? c.tilt : 0, off = !!baseReason() || !c.ready;
+  if (tilt === 0) CAM.centering = false;
+  setText("cam-ch", isNum(c.ch) ? `CH${c.ch}` : "");
+  setText("cam-val", tilt === 0 ? "Centred" : `${tilt > 0 ? "+" : ""}${tilt}`);
+  setText("cam-us", isNum(c.us) ? `${c.us} µs` : "");
+  setText("cam-why", c.ready ? "" : c.why || "Not ready");
+  for (const id of ["cam-tilt", "cam-up", "cam-down"]) $(id).disabled = off;
+  if (off) { clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false; }
+  if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-tilt").value = String(tilt);
+}
+function camSendTilt() {
+  clearTimeout(CAM.timer); CAM.timer = 0;
+  if (!camLive() || !S.status.cam.ready) return;
+  CAM.sentAt = Date.now(); CAM.centering = false;
+  send({ cmd: "cam", tilt: +$("cam-tilt").value });
+}
+function camCenter() {
+  clearTimeout(CAM.timer); CAM.timer = 0;     // a tilt still waiting to go out must not undo this
+  CAM.ignoreDrag = CAM.dragging; CAM.centering = true; CAM.sentAt = Date.now();
+  $("cam-tilt").value = "0";
+  send({ cmd: "cam", center: true });
+}
+function camNudge(d) {
+  if (!camLive() || !S.status.cam.ready) return;
+  CAM.centering = false;
+  send({ cmd: "cam", nudge: d });
+}
+$("cam-tilt").addEventListener("input", () => {
+  if (CAM.ignoreDrag) { $("cam-tilt").value = "0"; return; }   // centred mid-drag: let go of the slider first
+  CAM.dragging = true;
+  const wait = 100 - (Date.now() - CAM.sentAt);
+  if (wait <= 0) camSendTilt();
+  else if (!CAM.timer) CAM.timer = setTimeout(camSendTilt, wait);
+});
+$("cam-tilt").addEventListener("change", () => {
+  if (CAM.timer) camSendTilt();
+  CAM.dragging = CAM.ignoreDrag = false;
+});
+window.addEventListener("pointerup", () => { CAM.ignoreDrag = false; });
+$("cam-up").onclick = () => camNudge(10);
+$("cam-down").onclick = () => camNudge(-10);
+$("cam-center").onclick = camCenter;
+document.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "c" || e.repeat || e.ctrlKey || e.altKey || e.metaKey || !S.status || !S.status.cam) return;
+  const t = e.target;
+  if (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(range|checkbox|button)$/.test(t.type))) return;
+  e.preventDefault();
+  camCenter();
+});
+function camTick() {
+  if (!camLive() || CAM.centering || !S.status.cam.tilt) { CAM.keepAt = 0; return; }
+  if (performance.now() - CAM.keepAt < 900) return;
+  CAM.keepAt = performance.now();
+  if (S.ws && S.ws.readyState === 1) S.ws.send('{"cmd":"cam","keep":true}');
+}
+try { new Worker("ticker.js").onmessage = camTick; } catch { setInterval(camTick, 250); }
+
+function toast(m) {
+  const el = document.createElement("div");
+  el.className = "toast " + (m.level || "info");
+  el.textContent = m.text;
+  $("toasts").append(el);
+  while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
+  setTimeout(() => el.remove(), m.level === "error" || m.level === "warn" ? 6000 : 3000);
 }
 
 // ---------- tracker
@@ -647,6 +778,7 @@ $("plate").onchange = () => send({ cmd: "trk", op: "plate", plate: $("plate").va
 
 // ---------- event log
 function logEvent(m) {
+  if (typeof m.text === "string" && /^command: .*\bcam\b.*\bkeep\b/.test(m.text)) return;   // the Pi may echo each heartbeat
   const li = document.createElement("li");
   li.className = m.level || (m.ev === "err" ? "error" : "info");
   const ts = isNum(m.t) ? new Date(m.t * 1000) : new Date();

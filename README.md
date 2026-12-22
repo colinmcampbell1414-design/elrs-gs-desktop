@@ -40,6 +40,20 @@ alt in metres, as in the .mission file; check against gcs.html), whether `manual
 at once (the motor test and Go/Park send it), the pan range/wrap of the real box, and what `set_home` does without `alt`
 (the map's right-click sends lat/lon only).
 
+## Altitudes
+
+- **AHL**, above HOME: `gps.alt` (above sea level on the real Pi) minus HOME's altitude, or the plane's
+  barometer if it sends one. A HOME set by right-clicking the map has no altitude, so the ground there is used.
+- **AGL**, above the ground under the plane: uses elevation tiles (AWS Terrain Tiles), cached like the map.
+  "Offline map" downloads them with the area. Without them AGL shows "–". It ignores trees and
+  buildings, and GPS height can be 10 m or more off: don't use it for terrain clearance.
+
+## Camera tilt
+
+The card shows when the Pi's status has `cam`. While the tilt isn't 0 the window sends
+`{"cmd":"cam","keep":true}` every second. The backend never sends it by itself and drops one that waited over
+1 s, so if the window closes or freezes the Pi centres the camera 5 s later. **C** centres at once.
+
 ## Updating the Pi over its hotspot (Pi tools)
 
 1. **Wi-Fi** (connection bar) turns on the Pi's own hotspot, ELRS-GS, with the Pi at 192.168.4.1. It never joins
@@ -81,7 +95,7 @@ with an unknown-op error. "Aim with MANUAL" works today but bypasses the Pi's AU
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 96 tests
+.\.venv\Scripts\python -m pytest                                  # 100 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it

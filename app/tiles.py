@@ -19,7 +19,13 @@ SOURCES = {
     # The OSM tile servers forbid bulk/offline downloading: only tiles you look at are cached.
     "osm": {"url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
             "ext": "png", "max_zoom": 19, "bulk": False, "attribution": "© OpenStreetMap contributors"},
+    # Ground elevation (not a map layer): height in m = R*256 + G + B/256 - 32768. For AGL.
+    "terrain": {"url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+                "ext": "png", "max_zoom": 15, "bulk": False, "attribution": "Terrain: Mapzen, AWS Terrain Tiles"},
 }
+MAP_SOURCES = ("esri", "osm")
+TERRAIN_ZOOM = 14            # the one zoom the UI reads (ui/app.js TERRAIN_Z)
+MAX_TERRAIN_TILES = 400      # about 30 x 30 km; a wider download goes without terrain
 USER_AGENT = "ELRS-GS-Desktop/0.1 (field ground station; small offline cache)"
 MAX_JOB_TILES = 3000
 OFFLINE_HOLD_S = 20.0
@@ -81,6 +87,12 @@ def validate_area(src: str, bbox, zmin: int, zmax: int, total: int | None = None
     return None
 
 
+def terrain_tiles(bbox) -> int:
+    """How many elevation tiles go with an offline area (0 if it is too wide)."""
+    n = count_tiles(bbox, TERRAIN_ZOOM, TERRAIN_ZOOM)
+    return n if n <= MAX_TERRAIN_TILES else 0
+
+
 class TileCache:
     def __init__(self, root: Path, fetch: Callable[[str], bytes] | None = None):
         self.root = Path(root)
@@ -136,13 +148,14 @@ class TileJob:
     """Downloads an area in a thread, politely (one at a time, small pause)."""
 
     def __init__(self, cache: TileCache, src: str, bbox, zmin: int, zmax: int,
-                 on_progress: Callable[[dict], None], delay: float = 0.05):
+                 on_progress: Callable[[dict], None], delay: float = 0.05, terrain: bool = False):
         problem = validate_area(src, bbox, zmin, zmax)
         if problem:
             raise ValueError(problem)
         self.cache, self.src, self.bbox, self.zmin, self.zmax = cache, src, bbox, zmin, zmax
         self.on_progress, self.delay = on_progress, delay
-        self.total = count_tiles(bbox, zmin, zmax)
+        self.terrain = terrain and terrain_tiles(bbox) > 0
+        self.total = count_tiles(bbox, zmin, zmax) + (terrain_tiles(bbox) if self.terrain else 0)
         self.done = self.fetched = self.skipped = self.failed = 0
         self.state = "running"
         self.message = ""
@@ -165,16 +178,23 @@ class TileJob:
         if self._thread:
             self._thread.join(timeout)
 
+    def _tiles(self) -> Iterator[tuple[str, int, int, int]]:
+        if self.terrain:         # few and small: first, so a stopped download still has them
+            for z, x, y in tiles_in(self.bbox, TERRAIN_ZOOM, TERRAIN_ZOOM):
+                yield "terrain", z, x, y
+        for z, x, y in tiles_in(self.bbox, self.zmin, self.zmax):
+            yield self.src, z, x, y
+
     def _run(self) -> None:
         last = 0.0
         in_a_row = 0
-        for z, x, y in tiles_in(self.bbox, self.zmin, self.zmax):
+        for src, z, x, y in self._tiles():
             if self._cancel.is_set():
                 self.state = "cancelled"
                 break
-            if self.cache.has(self.src, z, x, y):
+            if self.cache.has(src, z, x, y):
                 self.skipped += 1
-            elif self.cache.fetch_store(self.src, z, x, y) is None:
+            elif self.cache.fetch_store(src, z, x, y) is None:
                 self.failed += 1
                 in_a_row += 1
                 if in_a_row >= 10:

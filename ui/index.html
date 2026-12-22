@@ -53,8 +53,20 @@
         <div class="cell" id="c-pwr"><label>Power · rate</label><b id="v-pwr">–</b><small id="v-snr"></small></div>
         <div class="cell" id="c-bat"><label>Battery</label><b id="v-bat">–</b><small id="v-bat2"></small></div>
         <div class="cell" id="c-gps"><label>GPS</label><b id="v-sats">–</b><small id="v-fix"></small></div>
-        <div class="cell" id="c-alt"><label>Altitude</label><b id="v-alt">–</b><small id="v-vario"></small></div>
+        <div class="cell" id="c-alt"><label>Altitude</label><b id="v-alt">–</b><b id="v-ahl"></b><small id="v-vario"></small></div>
         <div class="cell" id="c-spd"><label>Speed · heading</label><b id="v-spd">–</b><small id="v-hdg"></small></div>
+      </div>
+    </section>
+    <section id="cam" hidden>
+      <h2>Camera tilt <span id="cam-ch" class="chip"></span></h2>
+      <div class="cam-row">
+        <input id="cam-tilt" type="range" min="-100" max="100" step="1" value="0" aria-label="Camera tilt">
+        <div class="cam-nudge"><button id="cam-up" title="Tilt up 10">▲</button><button id="cam-down" title="Tilt down 10">▼</button></div>
+        <div class="cam-main">
+          <div class="cam-read"><b id="cam-val">–</b> <small id="cam-us" class="muted"></small></div>
+          <button id="cam-center" class="cam-center" title="Centre the camera now (C)">CENTER <kbd>C</kbd></button>
+          <div id="cam-why" class="reason"></div>
+        </div>
       </div>
     </section>
     <section id="tracker" tabindex="0" title="Arrow keys jog the tracker while this panel has focus (Shift: 10°)">
@@ -203,7 +215,7 @@
 </dialog>
 <dialog id="dlg-offline">
   <h2>Offline map</h2>
-  <p>Downloads satellite tiles for the area on screen, so the map works at the field without internet.
+  <p>Downloads satellite tiles for the area on screen, plus ground elevation for AGL, so both work at the field without internet.
      Keep areas small: the free tile servers don't allow bulk downloads (limit 3000 tiles).</p>
   <p>Zoom <input id="off-zmin" type="number" min="1" max="19"> to <input id="off-zmax" type="number" min="1" max="19">
      <button id="off-est">Count tiles</button></p>
@@ -211,6 +223,7 @@
   <progress id="off-prog" value="0" max="1" hidden></progress>
   <div class="dlg-btns"><button id="off-go" disabled>Download</button><button id="off-cancel" hidden>Stop</button><button id="off-close">Close</button></div>
 </dialog>
+<div id="toasts" role="status"></div>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="app.js"></script>
 </body>
