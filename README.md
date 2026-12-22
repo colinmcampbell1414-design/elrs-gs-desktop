@@ -50,7 +50,7 @@ at once (the motor test and Go/Park send it), the pan range/wrap of the real box
 
 ## Camera pan
 
-The card shows when the Pi's status has `cam`. Grab the dial and spin it (clockwise is right).
+The card is greyed out, with the reason, until the Pi's status has `cam`. Grab the dial and spin it (clockwise is right).
 Pan -100..100 is one full turn: 1000 µs and 2000 µs are the same direction (the back), and the dial spins through it. While the pan isn't 0 the window sends
 `{"cmd":"cam","keep":true}` every second. The backend never sends it by itself and drops one that waited over
 1 s, so if the window closes or freezes the Pi centres the camera 5 s later. **C** centres at once.

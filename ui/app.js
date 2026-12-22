@@ -128,8 +128,9 @@ function setLink(l) {
   $("conn-text").title = text;
   if (l.state !== "connected") {
     S.lastRx = 0;
-    if (S.status && S.status.cam) { S.status.cam.pan = 0; updateCam(S.status); }   // no heartbeat for an old pan after a reconnect
+    if (S.status && S.status.cam) S.status.cam.pan = 0;   // no heartbeat for an old pan after a reconnect
   }
+  updateCam(S.status || {});
   updateButtons();
 }
 function setRec(r) {
@@ -565,8 +566,16 @@ const CAM = { sentAt: 0, timer: 0, dragging: false, ignoreDrag: false, centering
 const camLive = () => !baseReason() && !!(S.status && S.status.cam);
 function updateCam(st) {
   const c = st.cam;
-  $("cam").hidden = !c;
-  if (!c) return;
+  if (!c) {      // still shown, so it's clear why the camera can't be moved
+    clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false;
+    for (const id of ["cam-pan", "cam-right", "cam-left", "cam-center"]) $(id).disabled = true;
+    $("cam-pan").value = "0";
+    setText("cam-ch", ""); setText("cam-val", "–"); setText("cam-us", "");
+    setText("cam-why", baseReason() || (st.src === "crsf" ? "Raw CRSF mode only listens: connect in ELRS-GS mode to move the camera."
+      : st.up === undefined ? "Waiting for the Pi…" : "This Pi has no camera control: its program needs the camera update, or it is turned off in config.ini."));
+    camDraw();
+    return;
+  }
   const pan = isNum(c.pan) ? c.pan : 0, off = !!baseReason() || !c.ready;
   if (pan === 0) CAM.centering = false;
   setText("cam-ch", isNum(c.ch) ? `CH${c.ch}` : "");

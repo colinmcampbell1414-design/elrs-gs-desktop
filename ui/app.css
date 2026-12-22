@@ -147,7 +147,6 @@ dialog progress { width: 100%; }
 .follow { background: #fff; color: #333; border: 2px solid #0003; }
 .follow.on { background: var(--plane); color: #000; }
 
-#cam[hidden] { display: none; }
 .cam-row { display: flex; gap: 14px; align-items: center; justify-content: center; margin: 6px 0; }
 #cam-dial { position: relative; width: 170px; height: 170px; border-radius: 50%; cursor: grab; touch-action: none; user-select: none; }
 #cam-dial.spin { cursor: grabbing; }
