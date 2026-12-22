@@ -570,7 +570,7 @@ function updateCam(st) {
   const pan = isNum(c.pan) ? c.pan : 0, off = !!baseReason() || !c.ready;
   if (pan === 0) CAM.centering = false;
   setText("cam-ch", isNum(c.ch) ? `CH${c.ch}` : "");
-  setText("cam-val", pan === 0 ? "Centred" : `${Math.abs(pan)} ${pan > 0 ? "right" : "left"}`);
+  setText("cam-val", pan === 0 ? "Centred" : Math.abs(pan) >= 100 ? "180° (back)" : `${Math.abs(pan * CAM_DEG).toFixed(0)}° ${pan > 0 ? "right" : "left"}`);
   setText("cam-us", isNum(c.us) ? `${c.us} µs` : "");
   setText("cam-why", c.ready ? "" : c.why || "Not ready");
   for (const id of ["cam-pan", "cam-right", "cam-left"]) $(id).disabled = off;
@@ -579,8 +579,10 @@ function updateCam(st) {
   if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-pan").value = String(pan);
   camDraw();
 }
-// the dial: pan -100..100 is -135..135 degrees. Dragging turns it by how far you spin, so grabbing never makes it jump
-const CAM_DEG = 1.35;
+// the dial: pan -100..100 is one full turn, so -100 (1000 us) and 100 (2000 us) are the same place, at the
+// back, and the dial spins on through it. Dragging turns it by how far you spin, so grabbing never makes it jump
+const CAM_DEG = 1.8;
+const camWrap = (v) => (v > 100 ? v - 200 : v < -100 ? v + 200 : v);
 function camDraw() {
   $("cam-knob").setAttribute("transform", `rotate(${+$("cam-pan").value * CAM_DEG})`);
   $("cam-dial").classList.toggle("off", $("cam-pan").disabled);
@@ -600,7 +602,8 @@ function camDraw() {
     if (e.pointerId !== id || inp.disabled || !CAM.dragging || CAM.ignoreDrag) return;
     const a = angle(e), d = ((a - last + 540) % 360) - 180;      // the short way round
     last = a;
-    at = Math.max(-135, Math.min(135, at + d));                  // stops at the ends
+    at += d;
+    if (at > 180) at -= 360; else if (at < -180) at += 360;      // through the back: 2000 us <-> 1000 us
     const v = String(Math.round(at / CAM_DEG));
     if (v === inp.value) return;
     inp.value = v;
@@ -611,6 +614,14 @@ function camDraw() {
     id = null; dial.classList.remove("spin");
     if (CAM.dragging) inp.dispatchEvent(new Event("change"));
   };
+  inp.addEventListener("keydown", (e) => {     // arrow keys go through the back too
+    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key], v = +inp.value + d;
+    if (!d || Math.abs(v) <= 100) return;
+    e.preventDefault();
+    inp.value = String(camWrap(v));
+    inp.dispatchEvent(new Event("input"));
+    inp.dispatchEvent(new Event("change"));
+  });
   dial.addEventListener("pointerup", drop);
   dial.addEventListener("pointercancel", drop);
 }
@@ -631,7 +642,9 @@ function camCenter() {
 function camNudge(d) {
   if (!camLive() || !S.status.cam.ready) return;
   CAM.centering = false;
-  send({ cmd: "cam", nudge: d });
+  const v = (S.status.cam.pan || 0) + d;
+  // the Pi's nudge stops at the ends: past the back, send the position instead
+  send(Math.abs(v) > 100 ? { cmd: "cam", pan: camWrap(v) } : { cmd: "cam", nudge: d });
 }
 $("cam-pan").addEventListener("input", () => {
   if (CAM.ignoreDrag) { $("cam-pan").value = "0"; camDraw(); return; }   // centred mid-drag: let go of the slider first
