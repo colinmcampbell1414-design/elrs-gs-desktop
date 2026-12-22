@@ -128,7 +128,7 @@ function setLink(l) {
   $("conn-text").title = text;
   if (l.state !== "connected") {
     S.lastRx = 0;
-    if (S.status && S.status.cam) { S.status.cam.tilt = 0; updateCam(S.status); }   // no heartbeat for an old tilt after a reconnect
+    if (S.status && S.status.cam) { S.status.cam.pan = 0; updateCam(S.status); }   // no heartbeat for an old pan after a reconnect
   }
   updateButtons();
 }
@@ -559,7 +559,7 @@ function altitudes(st) {
   return { agl, ahl, why };
 }
 
-// ---------- camera tilt. The Pi re-centres 5 s after it last heard from us, so "keep" is only ever
+// ---------- camera pan. The Pi re-centres 5 s after it last heard from us, so "keep" is only ever
 // sent live, from here: if this window dies or freezes, the heartbeat stops with it.
 const CAM = { sentAt: 0, timer: 0, dragging: false, ignoreDrag: false, centering: false, keepAt: 0 };
 const camLive = () => !baseReason() && !!(S.status && S.status.cam);
@@ -567,26 +567,28 @@ function updateCam(st) {
   const c = st.cam;
   $("cam").hidden = !c;
   if (!c) return;
-  const tilt = isNum(c.tilt) ? c.tilt : 0, off = !!baseReason() || !c.ready;
-  if (tilt === 0) CAM.centering = false;
+  const pan = isNum(c.pan) ? c.pan : 0, off = !!baseReason() || !c.ready;
+  if (pan === 0) CAM.centering = false;
   setText("cam-ch", isNum(c.ch) ? `CH${c.ch}` : "");
-  setText("cam-val", tilt === 0 ? "Centred" : `${tilt > 0 ? "+" : ""}${tilt}`);
+  setText("cam-val", pan === 0 ? "Centred" : `${Math.abs(pan)} ${pan > 0 ? "right" : "left"}`);
   setText("cam-us", isNum(c.us) ? `${c.us} µs` : "");
   setText("cam-why", c.ready ? "" : c.why || "Not ready");
-  for (const id of ["cam-tilt", "cam-up", "cam-down"]) $(id).disabled = off;
+  for (const id of ["cam-pan", "cam-right", "cam-left"]) $(id).disabled = off;
+  $("cam-center").disabled = !!baseReason();
   if (off) { clearTimeout(CAM.timer); CAM.timer = 0; CAM.dragging = false; }
-  if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-tilt").value = String(tilt);
+  if (!CAM.dragging && Date.now() - CAM.sentAt > 600) $("cam-pan").value = String(pan);
 }
-function camSendTilt() {
+function camSendPan() {
   clearTimeout(CAM.timer); CAM.timer = 0;
   if (!camLive() || !S.status.cam.ready) return;
   CAM.sentAt = Date.now(); CAM.centering = false;
-  send({ cmd: "cam", tilt: +$("cam-tilt").value });
+  send({ cmd: "cam", pan: +$("cam-pan").value });
 }
 function camCenter() {
-  clearTimeout(CAM.timer); CAM.timer = 0;     // a tilt still waiting to go out must not undo this
+  if (!camLive()) return;
+  clearTimeout(CAM.timer); CAM.timer = 0;     // a pan still waiting to go out must not undo this
   CAM.ignoreDrag = CAM.dragging; CAM.centering = true; CAM.sentAt = Date.now();
-  $("cam-tilt").value = "0";
+  $("cam-pan").value = "0";
   send({ cmd: "cam", center: true });
 }
 function camNudge(d) {
@@ -594,20 +596,20 @@ function camNudge(d) {
   CAM.centering = false;
   send({ cmd: "cam", nudge: d });
 }
-$("cam-tilt").addEventListener("input", () => {
-  if (CAM.ignoreDrag) { $("cam-tilt").value = "0"; return; }   // centred mid-drag: let go of the slider first
+$("cam-pan").addEventListener("input", () => {
+  if (CAM.ignoreDrag) { $("cam-pan").value = "0"; return; }   // centred mid-drag: let go of the slider first
   CAM.dragging = true;
   const wait = 100 - (Date.now() - CAM.sentAt);
-  if (wait <= 0) camSendTilt();
-  else if (!CAM.timer) CAM.timer = setTimeout(camSendTilt, wait);
+  if (wait <= 0) camSendPan();
+  else if (!CAM.timer) CAM.timer = setTimeout(camSendPan, wait);
 });
-$("cam-tilt").addEventListener("change", () => {
-  if (CAM.timer) camSendTilt();
+$("cam-pan").addEventListener("change", () => {
+  if (!CAM.ignoreDrag) camSendPan();          // always send where it was let go
   CAM.dragging = CAM.ignoreDrag = false;
 });
-window.addEventListener("pointerup", () => { CAM.ignoreDrag = false; });
-$("cam-up").onclick = () => camNudge(10);
-$("cam-down").onclick = () => camNudge(-10);
+window.addEventListener("pointerup", () => setTimeout(() => { CAM.ignoreDrag = false; }));   // after "change"
+$("cam-right").onclick = () => camNudge(10);
+$("cam-left").onclick = () => camNudge(-10);
 $("cam-center").onclick = camCenter;
 document.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() !== "c" || e.repeat || e.ctrlKey || e.altKey || e.metaKey || !S.status || !S.status.cam) return;
@@ -617,7 +619,7 @@ document.addEventListener("keydown", (e) => {
   camCenter();
 });
 function camTick() {
-  if (!camLive() || CAM.centering || !S.status.cam.tilt) { CAM.keepAt = 0; return; }
+  if (!camLive() || CAM.centering || !S.status.cam.pan) { CAM.keepAt = 0; return; }
   if (performance.now() - CAM.keepAt < 900) return;
   CAM.keepAt = performance.now();
   if (S.ws && S.ws.readyState === 1) S.ws.send('{"cmd":"cam","keep":true}');

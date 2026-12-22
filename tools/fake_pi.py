@@ -126,8 +126,8 @@ class Sim:
         self.tilt_rate = tilt_rate
         self._slew_at = 0.0
         self.sim_gps: dict | None = None   # spoofed plane GPS from the app's test plane (expires)
-        # camera tilt: re-centres CAM_KEEP_S after the app was last heard from
-        self.cam_tilt = 0
+        # camera pan: re-centres CAM_KEEP_S after the app was last heard from
+        self.cam_pan = 0
         self.cam_t = 0.0
         self.cam_why: str | None = None    # a reason it isn't ready
         # Wi-Fi hotspot for updates (like the real Pi: off when armed, after 30 min, at boot)
@@ -299,31 +299,31 @@ class Sim:
 
     # status
 
-    # camera tilt
+    # camera pan
 
     def cam_op(self, cmd: dict) -> list[dict]:
         t = self.now()
-        self.cam_status(t)                 # a keep that comes too late must not hold the tilt
+        self.cam_status(t)                 # a keep that comes too late must not hold the pan
         cev = lambda text, level="info": [{"ev": "cam", "text": text, "level": level}]
         if cmd.get("center"):
-            was, self.cam_tilt = self.cam_tilt, 0
+            was, self.cam_pan = self.cam_pan, 0
             return cev("Camera centred") if was else []
         if cmd.get("keep"):
             self.cam_t = t
             return []
         if self.cam_why:
-            return cev(f"Camera tilt: {self.cam_why}", "error")
-        v = _num(cmd["tilt"], "tilt") if "tilt" in cmd else self.cam_tilt + _num(cmd.get("nudge"), "nudge")
-        self.cam_tilt, self.cam_t = round(max(-100, min(100, v))), t
+            return cev(f"Camera pan: {self.cam_why}", "error")
+        v = _num(cmd["pan"], "pan") if "pan" in cmd else self.cam_pan + _num(cmd.get("nudge"), "nudge")
+        self.cam_pan, self.cam_t = round(max(-100, min(100, v))), t
         return []
 
     def cam_status(self, t: float) -> dict:
         left = CAM_KEEP_S - (t - self.cam_t)
-        if self.cam_tilt and left <= 0:
-            self.cam_tilt = 0
+        if self.cam_pan and left <= 0:
+            self.cam_pan = 0
             self.pending.append({"ev": "cam", "text": "Camera centred: the app went quiet", "level": "warn"})
-        return {"on": True, "ch": 9, "us": 1500 + 5 * self.cam_tilt, "tilt": self.cam_tilt, "ready": not self.cam_why,
-                "why": self.cam_why, "centers_in_s": round(left, 1) if self.cam_tilt else None}
+        return {"on": True, "ch": 9, "us": 1500 + 5 * self.cam_pan, "pan": self.cam_pan, "ready": not self.cam_why,
+                "why": self.cam_why, "centers_in_s": round(left, 1) if self.cam_pan else None}
 
     # Wi-Fi hotspot
 

@@ -58,16 +58,15 @@
       </div>
     </section>
     <section id="cam" hidden>
-      <h2>Camera tilt <span id="cam-ch" class="chip"></span></h2>
+      <h2>Camera pan <span id="cam-ch" class="chip"></span></h2>
+      <div class="cam-read"><b id="cam-val">–</b> <small id="cam-us" class="muted"></small></div>
       <div class="cam-row">
-        <input id="cam-tilt" type="range" min="-100" max="100" step="1" value="0" aria-label="Camera tilt">
-        <div class="cam-nudge"><button id="cam-up" title="Tilt up 10">▲</button><button id="cam-down" title="Tilt down 10">▼</button></div>
-        <div class="cam-main">
-          <div class="cam-read"><b id="cam-val">–</b> <small id="cam-us" class="muted"></small></div>
-          <button id="cam-center" class="cam-center" title="Centre the camera now (C)">CENTER <kbd>C</kbd></button>
-          <div id="cam-why" class="reason"></div>
-        </div>
+        <button id="cam-left" title="Pan left 10">◀</button>
+        <input id="cam-pan" type="range" min="-100" max="100" step="1" value="0" aria-label="Camera pan">
+        <button id="cam-right" title="Pan right 10">▶</button>
       </div>
+      <button id="cam-center" class="cam-center" title="Centre the camera now (C)">CENTER <kbd>C</kbd></button>
+      <div id="cam-why" class="reason"></div>
     </section>
     <section id="tracker" tabindex="0" title="Arrow keys jog the tracker while this panel has focus (Shift: 10°)">
       <h2>Tracker <span id="trk-mode" class="chip"></span></h2>

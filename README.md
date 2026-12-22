@@ -48,9 +48,9 @@ at once (the motor test and Go/Park send it), the pan range/wrap of the real box
   "Offline map" downloads them with the area. Without them AGL shows "–". It ignores trees and
   buildings, and GPS height can be 10 m or more off: don't use it for terrain clearance.
 
-## Camera tilt
+## Camera pan
 
-The card shows when the Pi's status has `cam`. While the tilt isn't 0 the window sends
+The card shows when the Pi's status has `cam`. While the pan isn't 0 the window sends
 `{"cmd":"cam","keep":true}` every second. The backend never sends it by itself and drops one that waited over
 1 s, so if the window closes or freezes the Pi centres the camera 5 s later. **C** centres at once.
 

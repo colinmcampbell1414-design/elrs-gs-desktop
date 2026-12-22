@@ -148,13 +148,11 @@ dialog progress { width: 100%; }
 .follow.on { background: var(--plane); color: #000; }
 
 #cam[hidden] { display: none; }
-.cam-row { display: flex; gap: 10px; align-items: stretch; height: 130px; }
-#cam-tilt { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 100%; margin: 0; }
-.cam-nudge { display: flex; flex-direction: column; justify-content: space-between; }
-.cam-nudge button { width: 40px; height: 44px; font-size: 16px; }
-.cam-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cam-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+#cam-pan { flex: 1; min-width: 0; margin: 0; }
+.cam-row button { width: 44px; height: 36px; font-size: 16px; }
 .cam-read b { font-size: 20px; }
-.cam-center { flex: 1; font-size: 18px; font-weight: 700; background: #1d5f8a; border-color: #4fc3f7; color: #fff; }
+.cam-center { width: 100%; height: 48px; font-size: 18px; font-weight: 700; background: #1d5f8a; border-color: #4fc3f7; color: #fff; }
 .cam-center kbd { font: 11px Consolas, monospace; border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; opacity: .8; }
 #toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3000; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .toast { background: #212a33; border: 1px solid var(--line); border-left: 4px solid #4fc3f7; border-radius: 5px; padding: 8px 14px; color: #fff; }

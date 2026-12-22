@@ -1,4 +1,4 @@
-"""Camera tilt (fake Pi + the link's heartbeat rule) and the elevation tiles for AGL."""
+"""Camera pan (fake Pi + the link's heartbeat rule) and the elevation tiles for AGL."""
 import time
 
 from app.link import KEEP_MAX_AGE_S, Link
@@ -9,21 +9,21 @@ from tests.test_tiles import AREA, FakeFetch
 
 def test_cam_moves_centres_and_times_out():
     sim, clock = make()
-    assert sim.status()["cam"]["tilt"] == 0
-    sim.cam_op({"tilt": 40})
+    assert sim.status()["cam"]["pan"] == 0
+    sim.cam_op({"pan": 40})
     sim.cam_op({"nudge": 10})
-    assert sim.status()["cam"]["tilt"] == 50 and sim.status()["cam"]["us"] == 1750
+    assert sim.status()["cam"]["pan"] == 50 and sim.status()["cam"]["us"] == 1750
     clock.t = 4
     sim.cam_op({"keep": True})
     clock.t = 8.5
-    assert sim.status()["cam"]["tilt"] == 50           # kept
+    assert sim.status()["cam"]["pan"] == 50           # kept
     clock.t = 9.5
-    assert sim.status()["cam"]["tilt"] == 0 and sim.pending[-1]["ev"] == "cam"
-    sim.cam_op({"tilt": 500})
-    assert sim.status()["cam"]["tilt"] == 100
-    assert sim.cam_op({"center": True}) and sim.status()["cam"]["tilt"] == 0
+    assert sim.status()["cam"]["pan"] == 0 and sim.pending[-1]["ev"] == "cam"
+    sim.cam_op({"pan": 500})
+    assert sim.status()["cam"]["pan"] == 100
+    assert sim.cam_op({"center": True}) and sim.status()["cam"]["pan"] == 0
     sim.cam_why = "no signal"
-    assert sim.cam_op({"tilt": 5})[0]["level"] == "error" and not sim.status()["cam"]["ready"]
+    assert sim.cam_op({"pan": 5})[0]["level"] == "error" and not sim.status()["cam"]["ready"]
 
 
 def test_a_late_heartbeat_is_dropped_but_center_is_not(monkeypatch):
