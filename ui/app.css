@@ -170,3 +170,12 @@ dialog progress { width: 100%; }
 .toast { background: #212a33; border: 1px solid var(--line); border-left: 4px solid #4fc3f7; border-radius: 5px; padding: 8px 14px; color: #fff; }
 .toast.warn { border-left-color: var(--warn); }
 .toast.error { border-left-color: var(--bad); }
+
+.modes { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; color: var(--muted); }
+.modes[hidden] { display: none; }
+.modes button { flex: none; }
+#dlg-modes { width: min(560px, 94vw); }
+#md-text { width: 100%; box-sizing: border-box; background: #0d1217; color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: 12px/1.4 Consolas, monospace; }
+#md-info { min-height: 18px; }
+#md-info.bad { color: var(--bad); }
+#md-info.ok { color: var(--ok); }

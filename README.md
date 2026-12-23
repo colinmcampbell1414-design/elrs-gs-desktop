@@ -57,6 +57,12 @@ Keys: **C** centre, **[** left, **]** right. The rules are in `ui/cam.js`, teste
 While the pan isn't 0 the window sends `{"cmd":"cam","keep":true}` every second. The backend never sends it by
 itself and drops one that waited over 1 s, so if the window closes or freezes the Pi centres the camera 5 s later.
 
+## INAV mode list
+
+The Pi keeps the camera centred unless it knows that no INAV mode is on CH7. It reads the list from the plane, or
+uses its saved copy. **Load mode list** (Flight panel) takes the output of INAV's `aux` or `diff all` and sends the
+aux lines as `{"cmd":"modes_text","text":...}`. Load it again after changing modes in INAV.
+
 ## Updating the Pi over its hotspot (Pi tools)
 
 1. The Pi's own hotspot, ELRS-GS (Pi at 192.168.4.1), starts at boot and stays on, also while armed. It never
@@ -98,7 +104,7 @@ with an unknown-op error. "Aim with MANUAL" works today but bypasses the Pi's AU
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pytest                                  # 101 tests
+.\.venv\Scripts\python -m pytest                                  # 102 tests
 .\.venv\Scripts\python -m app.main                                # the app (saved target, default auto)
 .\.venv\Scripts\python -m tools.fake_pi -v                        # a stand-in Pi on tcp://127.0.0.1:5761 ... (--pan-rate/--tilt-rate °/s; 0 = stalled motor)
 .\.venv\Scripts\python -m app.main --target tcp://127.0.0.1:5761  # ... and the app against it

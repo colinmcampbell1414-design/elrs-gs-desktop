@@ -96,7 +96,7 @@ def test_a_second_client_gets_the_state_so_far(stack):
     b = Client(bridge.port)
     try:
         snap = b.until(lambda m: m.get("app_ev") == "snapshot")
-        assert [n["ev"] for n in snap["named"]] == ["hello", "trk_hello"]
+        assert [n["ev"] for n in snap["named"]] == ["hello", "trk_hello", "modes"]
         assert any("HOME set" in e["text"] for e in snap["events"])
         assert snap["status"]["trk"]["home"]["lat"] == 47.4 and len(snap["track"]) > 0
     finally:

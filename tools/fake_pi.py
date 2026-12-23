@@ -130,6 +130,8 @@ class Sim:
         self.cam_pan = 0
         self.cam_t = 0.0
         self.cam_why: str | None = None    # a reason it isn't ready
+        # INAV mode list (a saved one, like the real Pi): (box id, aux channel) pairs
+        self.modes, self.modes_src = [(0, 0), (1, 1)], "saved"
         # Wi-Fi hotspot for updates (like the real Pi: on from boot until the app turns it off)
         self.armed = False                 # CH5 > 1700 us on the real Pi
         self.wifi_on_t: float | None = 0.0
@@ -299,6 +301,28 @@ class Sim:
 
     # status
 
+    # INAV mode list
+
+    def modes_text(self, cmd: dict) -> list[dict]:
+        got = []
+        for line in str(cmd.get("text", "")).splitlines():
+            p = line.split()
+            if len(p) >= 6 and p[0] == "aux" and all(x.isdigit() for x in p[1:6]) and int(p[4]) < int(p[5]):
+                got.append((int(p[2]), int(p[3])))
+        if not any(box == 0 for box, _ch in got):
+            return [{"ev": "err", "text": "Mode list not loaded: no ARM mode in it, so it is incomplete"}]
+        self.modes, self.modes_src = got, "pasted"
+        on7 = any(ch == 2 for _box, ch in got)          # aux channel 2 is CH7, the camera's
+        self.cam_why = "CH7 is used by an INAV mode" if on7 else None
+        if on7:
+            self.cam_pan = 0
+        return [{"ev": "ok", "cmd": "modes_text", "n": len(got)}, self.modes_event()]
+
+    def modes_event(self) -> dict:
+        # the real event's fields haven't been seen yet: these are a guess
+        names = {0: "ARM", 1: "ANGLE"}
+        return {"ev": "modes", "modes": [{"name": names.get(b, f"BOX {b}"), "ch": ch + 5} for b, ch in self.modes]}
+
     # camera pan
 
     def cam_op(self, cmd: dict) -> list[dict]:
@@ -364,6 +388,7 @@ class Sim:
             "mod": {"ok": True, "tx": True, "hz": 250},
             "wifi": self.wifi_status(t),
             "cam": self.cam_status(t),
+            "gcs": {"on": True, "modes": bool(self.modes), "modes_src": self.modes_src},
             "air": True,
             "link": {"lq": 100 if d < 1200 else max(70, round(100 - (d - 1200) / 30)),
                      "rssi1": rssi, "rssi2": rssi - 3, "snr": max(-5, round(12 - d / 150)),
@@ -479,6 +504,7 @@ class FakePi:
                         with self._lock:
                             box.put(encode({"ev": "hello", "app": "gcs", "ver": VERSION}))
                             box.put(encode(self.sim.trk_hello()))
+                            box.put(encode(self.sim.modes_event()))
                     elif json_mode:
                         self._broadcast(self._command(cmd))
                 while True:
@@ -520,6 +546,9 @@ class FakePi:
                     return self.sim.cam_op(cmd)
                 except ValueError as e:
                     return [{"ev": "cam", "text": str(e), "level": "error"}]
+        if name == "modes_text":
+            with self._lock:
+                return self.sim.modes_text(cmd)
         if name == "wifi":
             with self._lock:
                 return self.sim.wifi_op(cmd)

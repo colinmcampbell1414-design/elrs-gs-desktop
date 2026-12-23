@@ -7,6 +7,7 @@ const S = {
   ws: null, link: { state: "idle", detail: "", target: "" }, status: null, trk: {}, replay: null,
   settings: {}, lastRx: 0, ctxLatLng: null, follow: true, track: [], seeking: false, offArea: null,
 };
+const MD = { names: [], warned: false, timer: 0 };   // INAV mode list
 const PLATES = ["elrs", "gopro", "universal"];
 
 // ---------- helpers
@@ -88,7 +89,8 @@ function handleEvent(m) {
   if (m.ev === "cam" && m.text) toast(m);
   if (m.ev === "hello") { if (m.ver) { $("ver").textContent = `Pi ${m.ver}`; setSim(m.ver); } return; }
   if (m.ev === "trk_hello") { fillPlates(m.plates); return; }
-  if (m.ev === "modes") { $("inav-note").hidden = false; return; }
+  if (m.ev === "modes") { MD.names = modeNames(m); updateModes(S.status || {}); return; }
+  if (modesReply(m)) return;
   logEvent(m);
 }
 
@@ -104,7 +106,7 @@ function applySnapshot(m) {
   if ($("map-src").value !== src || !tiles) { $("map-src").value = src; setTiles(src); }
   if (!S.portsSet) { S.portsSet = true; showTarget((m.link && m.link.target) || S.settings.target || "auto"); send({ app: "devices" }); }
   $("events").innerHTML = "";
-  $("inav-note").hidden = true;
+  MD.names = [];
   for (const e of m.events || []) logEvent(e);
   for (const n of m.named || []) handleEvent(n);
   S.track = (m.track || []).slice(-4000);
@@ -128,6 +130,7 @@ function setLink(l) {
   $("conn-text").title = text;
   if (l.state !== "connected") {
     S.lastRx = 0;
+    MD.warned = false;
     if (S.status && S.status.cam) S.status.cam = { ...S.status.cam, pan: 0, us: null };   // no heartbeat for an old pan after a reconnect
   }
   updateCam(S.status || {});
@@ -476,6 +479,7 @@ function handleStatus(st, fromSnapshot) {
   updateCam(st);
   updateHealth(st);
   updateWifi(st);
+  updateModes(st);
   updateTracker(st.trk || {});
   updateMap(st, fromSnapshot);
 }
@@ -992,6 +996,50 @@ $("pt-update").onclick = async () => {
   send({ app: "stage_clear" });
   for (const f of files) send({ app: "stage_file", ...f });
   send({ app: "pi_job", what: "update", host: ptHost() });
+};
+
+// ---------- INAV mode list: the Pi reads it, keeps a saved copy, or takes a pasted one
+function modeNames(m) {        // names from whichever list the event carries
+  const list = Object.values(m).find((v) => Array.isArray(v) && v.length) || [];
+  return [...new Set(list.map((x) => (typeof x === "string" ? x : x && (x.name || x.mode))).filter((x) => typeof x === "string"))];
+}
+function updateModes(st) {
+  const g = st.gcs;
+  $("modes").hidden = !g;
+  if (!g) return;
+  const src = { live: "read from the plane", saved: "saved list", pasted: "pasted list" }[g.modes_src] || (g.modes ? "loaded" : "not loaded yet");
+  setText("modes-text", `Modes: ${src}`);
+  $("modes-text").title = MD.names.length ? MD.names.join(", ") : "";
+  $("btn-modes").disabled = !!baseReason();
+}
+function modesReply(m) {       // true: handled here, keep it out of the log
+  const text = String(m.text || "");
+  if (/^Couldn't read INAV's modes/.test(text)) {   // expected now and then, and retried every minute: a warning, once
+    m.level = "warn";
+    if (MD.warned) return true;
+    MD.warned = true;
+  }
+  const ok = m.ev === "ok" && m.cmd === "modes_text", bad = m.ev === "err" && /^Mode list not loaded/.test(text);
+  if (ok) m.text = `Mode list loaded: ${m.n} modes`;
+  if ((ok || bad) && MD.timer) mdInfo(m.text, ok ? "ok" : "bad");
+  return false;
+}
+function mdInfo(text, cls = "") {
+  clearTimeout(MD.timer); MD.timer = 0;
+  setText("md-info", text); $("md-info").className = cls;
+  $("md-go").disabled = false;
+}
+$("btn-modes").onclick = () => { mdInfo(""); $("dlg-modes").showModal(); };
+$("md-close").onclick = () => $("dlg-modes").close();
+$("md-go").onclick = () => {
+  const lines = $("md-text").value.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^aux(\s+\d+){5}\b/i.test(l));
+  if (!lines.length) return mdInfo("No aux lines in that text. They look like: aux 0 0 0 1700 2100", "bad");
+  const why = baseReason();
+  if (why) return mdInfo(why, "bad");
+  mdInfo(`Sending ${lines.length} aux lines…`);
+  if (!send({ cmd: "modes_text", text: lines.join("\n") })) return mdInfo("Not sent", "bad");
+  $("md-go").disabled = true;
+  MD.timer = setTimeout(() => mdInfo("No answer from the Pi: its program may be too old for this.", "bad"), 8000);
 };
 
 // ---------- INAV mission

@@ -49,6 +49,7 @@
       <div class="chips" title="What the Pi hears: the radio (PPM in), the TX module, and telemetry from the plane"><span id="chip-ppm" class="chip"></span><span id="chip-mod" class="chip"></span><span id="chip-air" class="chip"></span></div>
       <div id="tele-why" class="reason"></div>
       <div id="cam-note" class="reason"></div>
+      <div id="modes" class="modes" hidden><span id="modes-text"></span> <button id="btn-modes" title="Paste INAV's aux settings, so the Pi doesn't have to read them over the radio">Load mode list</button></div>
       <div class="grid">
         <div class="cell" id="c-link"><label>Link</label><b id="v-lq">–</b><small id="v-rssi"></small></div>
         <div class="cell" id="c-pwr"><label>Power · rate</label><b id="v-pwr">–</b><small id="v-snr"></small></div>
@@ -148,7 +149,6 @@
         <div id="mt-status" class="mt-status">Pans and tilts the box through a pattern, timing each move. Put a pencil mark on the base and plate to spot lost steps.</div>
         <ol id="mt-results" class="mt-results"></ol>
       </details>
-      <div id="inav-note" class="note" hidden>INAV plane detected. Its flight modes and missions come with the gcs.html merge (phase 2).</div>
     </section>
     <section id="log">
       <div class="tabs"><button id="tab-events" class="tab on">Events</button><button id="tab-plane" class="tab">Plane telemetry</button><button id="tab-raw" class="tab">Raw (all)</button></div>
@@ -223,6 +223,14 @@
   <pre id="pt-log" class="pt-log"></pre>
   <pre id="pt-diag-text" class="pt-log" hidden></pre>
   <div class="dlg-btns"><button id="pt-off">Turn Wi-Fi off and rejoin my network</button><button id="pt-close">Close</button></div>
+</dialog>
+<dialog id="dlg-modes">
+  <h2>Load mode list</h2>
+  <p>In INAV Configurator's CLI tab, type <b>aux</b> (or <b>diff all</b>), copy everything it prints and paste it here.
+     Only the aux lines are sent to the Pi. Do this again after changing modes in INAV.</p>
+  <textarea id="md-text" rows="10" spellcheck="false" placeholder="aux 0 0 0 1700 2100"></textarea>
+  <p id="md-info"></p>
+  <div class="dlg-btns"><button id="md-go">Load</button><button id="md-close">Close</button></div>
 </dialog>
 <dialog id="dlg-offline">
   <h2>Offline map</h2>

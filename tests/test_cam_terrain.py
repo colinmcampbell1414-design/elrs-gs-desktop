@@ -59,3 +59,15 @@ def test_offline_area_brings_terrain(tmp_path):
 
 def test_terrain_is_not_a_map_layer():
     assert "terrain" not in MAP_SOURCES
+
+
+def test_pasted_mode_list_and_the_ch7_check():
+    sim, _clock = make()
+    assert sim.status()["gcs"]["modes_src"] == "saved"
+    evs = sim.modes_text({"text": "aux 0 0 0 1700 2100\naux 1 1 1 900 1300\naux 2 0 0 900 900"})
+    assert evs[0] == {"ev": "ok", "cmd": "modes_text", "n": 2} and evs[1]["ev"] == "modes"
+    assert sim.status()["gcs"]["modes_src"] == "pasted" and sim.status()["cam"]["ready"]
+    assert sim.modes_text({"text": "aux 1 1 1 900 1300"})[0]["text"].startswith("Mode list not loaded")
+    assert len(sim.modes) == 2                          # the old list is kept
+    sim.modes_text({"text": "aux 0 0 0 1700 2100\naux 1 11 2 1700 2100"})
+    assert not sim.status()["cam"]["ready"] and "CH7" in sim.status()["cam"]["why"]
